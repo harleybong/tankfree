@@ -10,7 +10,9 @@ import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
 import android.os.Handler
@@ -35,6 +37,8 @@ class BleClient(
     private val ctx: Context,
     private val onLog: (String) -> Unit,
     private val onState: (String) -> Unit,
+    private val onReady: (String, String) -> Unit = { _, _ -> },
+    private val onDisconnected: () -> Unit = {},
 ) {
     companion object {
         val SERVICE: UUID = UUID.fromString("0000ae40-0000-1000-8000-00805f9b34fb")
@@ -46,6 +50,12 @@ class BleClient(
         private const val PIECE_TIMEOUT_S = 3L
         private const val IMAGE_TIMEOUT_S = 4L
     }
+
+    data class CurrentResult(
+        val identity: String,
+        val global: ByteArray,
+        val currentPreset: ByteArray,
+    )
 
     data class ReadResult(
         val identity: String,
@@ -66,10 +76,29 @@ class BleClient(
     private var writeChar: BluetoothGattCharacteristic? = null
     private var scanning = false
     private var found: BluetoothDevice? = null
+    private var activeScanner: android.bluetooth.le.BluetoothLeScanner? = null
+    private var activeScanCallback: ScanCallback? = null
+    private var pendingOutcome: ((Boolean) -> Unit)? = null
+    private var pendingDisplayName: String? = null
+    private var connectDeadline: Runnable? = null
 
     @Volatile
     var connectedName: String? = null
         private set
+
+    @Volatile
+    var connectedAddress: String? = null
+        private set
+
+    @Volatile
+    var ready: Boolean = false
+        private set
+
+    @Volatile
+    private var manualDisconnect = false
+
+    @Volatile
+    private var reading = false
 
     private val rxBuffer = mutableListOf<Byte>()
     @Volatile
@@ -84,35 +113,88 @@ class BleClient(
     private fun log(msg: String) = main.post { onLog(msg) }
     private fun state(msg: String) = main.post { onState(msg) }
 
+    private fun finishOutcome(success: Boolean) {
+        val outcome = pendingOutcome ?: return
+        pendingOutcome = null
+        main.post { outcome(success) }
+    }
+
+    /**
+     * Procura e conecta. Com endereço, procura só o último pedal
+     * conhecido, por tempo limitado, para a reconexão automática
+     * não virar varredura infinita gastando bateria.
+     */
     @SuppressLint("MissingPermission")
-    fun scanAndConnect() {
+    fun scanAndConnect(
+        targetAddress: String? = null,
+        targetName: String? = null,
+        timeoutMs: Long = SCAN_MS,
+        onOutcome: ((Boolean) -> Unit)? = null,
+    ) {
+        if (ready) {
+            onOutcome?.invoke(true)
+            return
+        }
         val manager = ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         val adapter: BluetoothAdapter? = manager?.adapter
         if (adapter == null || !adapter.isEnabled) {
             state("Bluetooth desligado")
             log("Bluetooth desligado ou indisponível. Ligue o Bluetooth e tente de novo.")
+            onOutcome?.invoke(false)
+            return
+        }
+        if (targetAddress != null &&
+            !BluetoothAdapter.checkBluetoothAddress(targetAddress)
+        ) {
+            state("Último pedal inválido")
+            log("O endereço guardado do último pedal não é válido. Procure o pedal de novo.")
+            onOutcome?.invoke(false)
             return
         }
         val scanner = adapter.bluetoothLeScanner
         if (scanner == null) {
             state("Bluetooth indisponível")
             log("Este aparelho não expôs o scanner Bluetooth LE.")
+            onOutcome?.invoke(false)
             return
         }
+        activeScanner?.let { old ->
+            activeScanCallback?.let { stopScan(old, it) }
+        }
+        pendingOutcome = onOutcome
+        pendingDisplayName = targetName
+        manualDisconnect = false
         found = null
         scanning = true
-        state("Procurando o pedal")
-        log("Procurando Tank-G v2 por Bluetooth. Feche o app oficial antes, o pedal aceita uma conexão por vez.")
+        activeScanner = scanner
+        if (targetAddress != null) {
+            state("Reconectando no ${targetName ?: "Tank-G v2"}")
+            log(
+                "Procurando o último pedal, ${targetName ?: "Tank-G v2"}, " +
+                    "por até ${timeoutMs / 1000} segundos.",
+            )
+        } else {
+            state("Procurando o pedal")
+            log("Procurando Tank-G v2 por Bluetooth. Feche o app oficial antes, o pedal aceita uma conexão por vez.")
+        }
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val name = result.device.name ?: result.scanRecord?.deviceName ?: ""
                 val services = result.scanRecord?.serviceUuids?.map { it.uuid } ?: emptyList()
-                val looksLikePedal = name.contains("TANK-G", ignoreCase = true) ||
-                    name.contains("Gv2", ignoreCase = true) ||
-                    services.contains(SERVICE)
+                val looksLikePedal = if (targetAddress != null) {
+                    result.device.address.equals(targetAddress, ignoreCase = true)
+                } else {
+                    name.contains("TANK-G", ignoreCase = true) ||
+                        name.contains("Gv2", ignoreCase = true) ||
+                        services.contains(SERVICE)
+                }
                 if (looksLikePedal && found == null) {
                     found = result.device
-                    log("Aparelho encontrado: ${name.ifBlank { "sem nome" }} (sinal ${result.rssi} dBm). Conectando.")
+                    log(
+                        "Aparelho encontrado: " +
+                            "${name.ifBlank { targetName ?: "sem nome" }} " +
+                            "(sinal ${result.rssi} dBm). Conectando.",
+                    )
                     stopScan(scanner, this)
                     connect(result.device)
                 }
@@ -122,23 +204,47 @@ class BleClient(
                 scanning = false
                 state("Busca falhou")
                 log("A busca Bluetooth falhou com código $errorCode.")
+                finishOutcome(false)
             }
         }
+        activeScanCallback = callback
         try {
-            scanner.startScan(callback)
+            if (targetAddress != null) {
+                val filter = ScanFilter.Builder()
+                    .setDeviceAddress(targetAddress)
+                    .build()
+                val settings = ScanSettings.Builder()
+                    .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                    .build()
+                scanner.startScan(listOf(filter), settings, callback)
+            } else {
+                scanner.startScan(callback)
+            }
         } catch (e: SecurityException) {
             scanning = false
             state("Sem permissão")
             log("Permissão de Bluetooth negada: ${e.message}")
+            finishOutcome(false)
             return
         }
         main.postDelayed({
             if (scanning && found == null) {
                 stopScan(scanner, callback)
-                state("Pedal não encontrado")
-                log("Nenhum Tank-G apareceu em ${SCAN_MS / 1000} segundos. Confira se o pedal está ligado e se o app oficial está fechado.")
+                if (targetAddress != null) {
+                    state("Último pedal não encontrado")
+                    log(
+                        "O último pedal não apareceu em " +
+                            "${timeoutMs / 1000} segundos. Confira se ele " +
+                            "está ligado e se o app oficial está fechado. " +
+                            "A procura parou para não gastar bateria.",
+                    )
+                } else {
+                    state("Pedal não encontrado")
+                    log("Nenhum Tank-G apareceu em ${timeoutMs / 1000} segundos. Confira se o pedal está ligado e se o app oficial está fechado.")
+                }
+                finishOutcome(false)
             }
-        }, SCAN_MS)
+        }, timeoutMs)
     }
 
     @SuppressLint("MissingPermission")
@@ -148,6 +254,10 @@ class BleClient(
     ) {
         if (!scanning) return
         scanning = false
+        if (activeScanCallback == callback) {
+            activeScanCallback = null
+            activeScanner = null
+        }
         try {
             scanner.stopScan(callback)
         } catch (_: Exception) {
@@ -156,12 +266,46 @@ class BleClient(
 
     @SuppressLint("MissingPermission")
     private fun connect(device: BluetoothDevice) {
-        state("Conectando")
+        state(
+            if (pendingDisplayName != null) {
+                "Reconectando no $pendingDisplayName"
+            } else {
+                "Conectando"
+            },
+        )
+        manualDisconnect = false
+        ready = false
+        connectedAddress = device.address
+        connectDeadline?.let { main.removeCallbacks(it) }
         gatt?.close()
         gatt = device.connectGatt(ctx, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        val deadline = Runnable {
+            if (!ready) {
+                manualDisconnect = true
+                state("Tempo esgotado na conexão")
+                log("O pedal apareceu, mas a conexão não fechou em 15 segundos. A tentativa parou.")
+                try {
+                    gatt?.disconnect()
+                    gatt?.close()
+                } catch (_: Exception) {
+                }
+                gatt = null
+                writeChar = null
+                connectedName = null
+                connectedAddress = null
+                finishOutcome(false)
+            }
+        }
+        connectDeadline = deadline
+        main.postDelayed(deadline, 15_000)
     }
 
     fun disconnect() {
+        manualDisconnect = true
+        activeScanner?.let { scanner ->
+            activeScanCallback?.let { stopScan(scanner, it) }
+        }
+        connectDeadline?.let { main.removeCallbacks(it) }
         try {
             gatt?.disconnect()
             gatt?.close()
@@ -170,6 +314,9 @@ class BleClient(
         gatt = null
         writeChar = null
         connectedName = null
+        connectedAddress = null
+        ready = false
+        finishOutcome(false)
         state("Desconectado")
     }
 
@@ -177,7 +324,8 @@ class BleClient(
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                connectedName = g.device.name ?: "Tank-G v2"
+                connectedName = g.device.name ?: pendingDisplayName ?: "Tank-G v2"
+                connectedAddress = g.device.address
                 log("Conectado. Pedindo MTU maior, prioridade alta e listando serviços.")
                 state("Conectado, listando serviços")
                 // Mesma sequência do app oficial documentada na
@@ -186,11 +334,21 @@ class BleClient(
                 g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
                 g.requestMtu(517)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                val wasReady = ready
+                val manual = manualDisconnect
+                ready = false
                 connectedName = null
+                connectedAddress = null
                 writeChar = null
+                connectDeadline?.let { main.removeCallbacks(it) }
                 state("Desconectado")
                 log("Conexão Bluetooth encerrada (status $status).")
                 pendingLatch?.countDown()
+                if (!manual && wasReady) {
+                    main.post { onDisconnected() }
+                } else if (!manual) {
+                    finishOutcome(false)
+                }
             }
         }
 
@@ -205,6 +363,7 @@ class BleClient(
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 log("Falha ao listar serviços, status $status.")
                 state("Falha na descoberta")
+                finishOutcome(false)
                 return
             }
             for (service in g.services) {
@@ -219,6 +378,7 @@ class BleClient(
             if (service == null || notify == null || writeChar == null) {
                 log("O serviço ae40 com ae41 e ae42 não apareceu. Leitura não tentada.")
                 state("Canal do pedal não encontrado")
+                finishOutcome(false)
                 return
             }
             g.setCharacteristicNotification(notify, true)
@@ -239,8 +399,16 @@ class BleClient(
             // Espera curta depois de ligar as notificações,
             // como na sequência documentada da fonte aberta.
             main.postDelayed({
-                state("Pedal conectado")
-                log("Canal de leitura pronto. Use Testar leitura do pedal quando quiser.")
+                if (gatt == g && connectedName != null) {
+                    ready = true
+                    connectDeadline?.let { main.removeCallbacks(it) }
+                    state("Pedal conectado")
+                    log("Canal de leitura pronto.")
+                    val name = connectedName ?: "Tank-G v2"
+                    val address = connectedAddress ?: g.device.address
+                    finishOutcome(true)
+                    main.post { onReady(name, address) }
+                }
             }, 200)
         }
 
@@ -388,6 +556,68 @@ class BleClient(
         return body.copyOfRange(8, 8 + len)
     }
 
+    /** Nome, bloco global e preset atual, só leitura. */
+    private fun readIdentityAndCurrent(): CurrentResult {
+        state("Lendo preset atual")
+        if (!ready || connectedName == null) {
+            throw IllegalStateException("conecte no pedal antes de ler")
+        }
+        val query = frameFromRust(JSONObject().put("cmd", "frame_query"))
+        log("Pedindo nome e versão do pedal.")
+        val reply = sendAndWait(query, "nome e versão")
+        val parsed = RustCore.command(
+            JSONObject().put("cmd", "parse_reply")
+                .put("hex", bytesToHex(reply)),
+        )
+        if (!parsed.optBoolean("ok")) {
+            throw IllegalStateException(
+                "resposta de nome e versão inválida: ${parsed.optString("error")}",
+            )
+        }
+        val identity = String(
+            hexToBytes(parsed.getString("body_hex")),
+            Charsets.US_ASCII,
+        ).trim { it.code == 0 || it.isWhitespace() }
+        log("Pedal respondeu: $identity")
+        try {
+            readBody(5, 0xD000_0000L, 32, "bloco de informações")
+        } catch (e: Exception) {
+            log("Bloco de informações não respondeu, seguindo: ${e.message}")
+        }
+        val global = readBody(4, 0x2000_0000L, 4, "bloco global")
+        val current = readBody(4, 0x1000_0000L, 21, "preset atual")
+        try {
+            readBody(4, 0xD000_0000L, 1, "byte de estado")
+        } catch (e: Exception) {
+            log("Byte de estado não respondeu, seguindo: ${e.message}")
+        }
+        return CurrentResult(identity, global, current)
+    }
+
+    /**
+     * Relê só o preset atual depois de conectar ou reconectar,
+     * para a tela mostrar o estado real sem esperar o teste
+     * completo dos 36. Somente leitura, em fio de fundo.
+     */
+    fun readCurrent(onDone: (Result<CurrentResult>) -> Unit) {
+        if (reading) {
+            onDone(Result.failure(IllegalStateException("já há uma leitura em andamento")))
+            return
+        }
+        reading = true
+        Thread {
+            try {
+                val result = readIdentityAndCurrent()
+                main.post { onDone(Result.success(result)) }
+            } catch (e: Exception) {
+                log("Leitura do preset atual falhou: ${e.message}")
+                main.post { onDone(Result.failure(e)) }
+            } finally {
+                reading = false
+            }
+        }.start()
+    }
+
     /**
      * Prova de leitura, só com comandos de consulta e leitura:
      * nome e versão, blocos de informação e global, preset
@@ -397,43 +627,18 @@ class BleClient(
      * fio de fundo.
      */
     fun testRead(onDone: (Result<ReadResult>) -> Unit) {
+        if (reading) {
+            onDone(Result.failure(IllegalStateException("já há uma leitura em andamento")))
+            return
+        }
+        reading = true
         Thread {
             try {
-                if (connectedName == null) {
-                    throw IllegalStateException("conecte no pedal antes de testar a leitura")
-                }
-                val query = frameFromRust(JSONObject().put("cmd", "frame_query"))
-                log("Pedindo nome e versão do pedal.")
-                val reply = sendAndWait(query, "nome e versão")
-                val parsed = RustCore.command(
-                    JSONObject().put("cmd", "parse_reply")
-                        .put("hex", bytesToHex(reply)),
-                )
-                if (!parsed.optBoolean("ok")) {
-                    throw IllegalStateException(
-                        "resposta de nome e versão inválida: ${parsed.optString("error")}",
-                    )
-                }
-                val identity = String(
-                    hexToBytes(parsed.getString("body_hex")),
-                    Charsets.US_ASCII,
-                ).trim { it.code == 0 || it.isWhitespace() }
-                log("Pedal respondeu: $identity")
-                // Sequência de conexão documentada na fonte
-                // aberta, sem travar a leitura se um bloco de
-                // informação não responder.
-                try {
-                    readBody(5, 0xD000_0000L, 32, "bloco de informações")
-                } catch (e: Exception) {
-                    log("Bloco de informações não respondeu, seguindo: ${e.message}")
-                }
-                val global = readBody(4, 0x2000_0000L, 4, "bloco global")
-                val current = readBody(4, 0x1000_0000L, 21, "preset atual")
-                try {
-                    readBody(4, 0xD000_0000L, 1, "byte de estado")
-                } catch (e: Exception) {
-                    log("Byte de estado não respondeu, seguindo: ${e.message}")
-                }
+                val base = readIdentityAndCurrent()
+                val identity = base.identity
+                val global = base.global
+                val current = base.currentPreset
+                state("Lendo os 36 presets")
                 // Os 36 guardados um a um, como o backup da fonte
                 // aberta. A v0.1.1 dependia só da imagem inteira,
                 // uma resposta de 773 bytes em várias
@@ -552,6 +757,8 @@ class BleClient(
             } catch (e: Exception) {
                 log("Teste de leitura falhou: ${e.message}")
                 main.post { onDone(Result.failure(e)) }
+            } finally {
+                reading = false
             }
         }.start()
     }

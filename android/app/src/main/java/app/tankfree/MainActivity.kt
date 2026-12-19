@@ -51,9 +51,10 @@ import java.util.Locale
  * cartão honesto de conexão, sem preset inventado. Com leitura
  * anterior salva, mostra o último preset lido marcado como
  * memória. A demonstração só abre por botão explícito em Ajustes.
- * A leitura real do pedal acontece pelo botão de teste em
- * Ajustes, só com comandos de leitura. Gravar no pedal ainda
- * não existe.
+ * Conectar e ler são um fluxo só: abrir o app reconecta no
+ * último pedal e lê sozinho, e o botão Reconectar da tela Pedal
+ * faz o mesmo, só com comandos de leitura. O botão em Ajustes é
+ * só diagnóstico para reler. Gravar no pedal ainda não existe.
  *
  * Em janela larga, a partir de 600dp de largura, a mesma identidade
  * vira interface de tablet: trilho lateral de navegação, duas
@@ -90,6 +91,10 @@ class MainActivity : Activity() {
         get() = if (oled) Color.BLACK else Color.argb(23, 255, 255, 255)
     private val altStroke: Int?
         get() = if (oled) Color.argb(64, 255, 255, 255) else null
+    // Cinza claro legível sobre o preto puro do OLED, para
+    // ícone e nome das abas inativas nunca sumirem.
+    private val navInactive: Int
+        get() = if (oled) Color.parseColor("#CFC4C8") else Color.parseColor("#B8A9AE")
 
     private var tab = "Pedal"
     private val tabHistory = mutableListOf<String>()
@@ -109,6 +114,17 @@ class MainActivity : Activity() {
     private var lastReadAt = 0L
     private val diagnostic = StringBuilder()
 
+    // Reconexão no último pedal: nome e endereço guardados só
+    // neste aparelho, opção ligada por padrão nos Ajustes.
+    private var autoReconnect = true
+    private var lastPedalName = ""
+    private var lastPedalAddress = ""
+    private var reconnecting = false
+    private var permissionNeeded = false
+    private var readingPedal = false
+    private var dropRetryUsed = false
+    private var destroying = false
+
     private lateinit var ble: BleClient
     private var root: FrameLayout? = null
 
@@ -119,6 +135,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val prefs = getSharedPreferences("tankfree", MODE_PRIVATE)
+        oled = prefs.getString("modo_escuro", "normal") == "oled"
+        autoReconnect = prefs.getBoolean("reconectar_automatico", true)
+        lastPedalName = prefs.getString("ultimo_pedal_nome", "") ?: ""
+        lastPedalAddress = prefs.getString("ultimo_pedal_endereco", "") ?: ""
         ble = BleClient(
             this,
             onLog = { msg ->
@@ -127,17 +148,42 @@ class MainActivity : Activity() {
             },
             onState = { msg ->
                 bleState = msg
-                if (msg == "Desconectado" && source == Source.PEDAL) {
-                    // Caiu a conexão: volta o último preset lido,
-                    // marcado como memória, sem fingir estado atual.
-                    identity = ""
-                    if (!loadLastRead()) source = Source.DESCONECTADO
-                }
+                if (msg == "Sem permissão") permissionNeeded = true
                 render()
             },
+            onReady = { name, address ->
+                // Conectou: guarda como último pedal e lê sozinho,
+                // sem etapa manual de testar leitura.
+                reconnecting = false
+                permissionNeeded = false
+                saveLastPedal(name, address)
+                bleState = "Lendo preset atual"
+                render()
+                runFullRead(auto = true)
+            },
+            onDisconnected = {
+                // Queda com o app aberto: uma tentativa limitada
+                // de reconectar, se a opção estiver ligada.
+                identity = ""
+                if (!loadLastRead()) source = Source.DESCONECTADO
+                else source = Source.MEMORIA
+                if (!destroying && autoReconnect &&
+                    lastPedalAddress.isNotBlank() && !dropRetryUsed
+                ) {
+                    dropRetryUsed = true
+                    bleState = "Conexão caiu, tentando reconectar"
+                    render()
+                    window.decorView.postDelayed({
+                        if (!destroying && !ble.ready) {
+                            startReconnect(auto = true)
+                        }
+                    }, 1_000)
+                } else {
+                    bleState = "Desconectado"
+                    render()
+                }
+            },
         )
-        oled = getSharedPreferences("tankfree", MODE_PRIVATE)
-            .getString("modo_escuro", "normal") == "oled"
         if (loadLastRead()) source = Source.MEMORIA
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
@@ -150,9 +196,21 @@ class MainActivity : Activity() {
         }
         render()
         maybeCheckUpdate()
+        // Abrir o app reconecta no último pedal e lê sozinho,
+        // sem passar por Ajustes e sem botão de testar leitura.
+        if (autoReconnect && lastPedalAddress.isNotBlank()) {
+            if (hasBlePermissions()) {
+                startReconnect(auto = true)
+            } else {
+                permissionNeeded = true
+                bleState = "Sem permissão de Bluetooth"
+                render()
+            }
+        }
     }
 
     override fun onDestroy() {
+        destroying = true
         ble.disconnect()
         super.onDestroy()
     }
@@ -242,6 +300,92 @@ class MainActivity : Activity() {
         if (lastReadAt <= 0L) return "em leitura anterior"
         val fmt = SimpleDateFormat("dd/MM/yyyy 'às' HH:mm", Locale("pt", "BR"))
         return "em " + fmt.format(Date(lastReadAt))
+    }
+
+    private fun saveLastPedal(name: String, address: String) {
+        if (address.isBlank()) return
+        // O nome lido do pedal, com firmware, é o mais útil no
+        // selo de reconexão. Sem ele, fica o nome do Bluetooth.
+        val display = when {
+            identity.isNotBlank() -> identity
+            name.isNotBlank() -> name
+            else -> "Tank-G v2"
+        }
+        lastPedalName = display
+        lastPedalAddress = address
+        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+            .putString("ultimo_pedal_nome", display)
+            .putString("ultimo_pedal_endereco", address)
+            .apply()
+    }
+
+    private fun lastPedalLabel(): String =
+        lastPedalName.ifBlank { "Tank-G v2" }
+
+    private fun hasBlePermissions(): Boolean {
+        return if (Build.VERSION.SDK_INT >= 31) {
+            checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) ==
+                PackageManager.PERMISSION_GRANTED &&
+                checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    /**
+     * Reconecta no último pedal por tempo limitado e, ao
+     * conectar, a leitura completa roda sozinha pelo onReady.
+     * Sem último pedal, procura um novo, que também lê sozinho
+     * ao conectar. Nunca passa pela tela de Ajustes.
+     */
+    private fun startReconnect(auto: Boolean) {
+        if (ble.ready) {
+            runFullRead(auto = auto)
+            return
+        }
+        if (reconnecting) return
+        if (!hasBlePermissions()) {
+            permissionNeeded = true
+            bleState = "Sem permissão de Bluetooth"
+            render()
+            if (!auto) {
+                ensureBlePermissions { startReconnect(auto = false) }
+            }
+            return
+        }
+        permissionNeeded = false
+        reconnecting = true
+        if (!auto) dropRetryUsed = false
+        val target = lastPedalAddress.ifBlank { null }
+        bleState = if (target != null) {
+            "Reconectando no ${lastPedalLabel()}"
+        } else {
+            "Procurando o pedal"
+        }
+        render()
+        ble.scanAndConnect(
+            targetAddress = target,
+            targetName = if (target != null) lastPedalLabel() else null,
+            timeoutMs = 15_000,
+        ) { success ->
+            reconnecting = false
+            if (!success && !ble.ready) {
+                // Estado honesto e botão de novo na tela Pedal,
+                // sem varredura infinita.
+                if (bleState != "Bluetooth desligado" &&
+                    bleState != "Sem permissão"
+                ) {
+                    bleState = if (target != null) {
+                        "Não achei ${lastPedalLabel()}"
+                    } else {
+                        "Pedal não encontrado"
+                    }
+                }
+                render()
+            }
+        }
     }
 
     private fun jsonBytes(arr: JSONArray): IntArray =
@@ -498,7 +642,7 @@ class MainActivity : Activity() {
             val item = text(
                 name,
                 14f,
-                if (active) Color.WHITE else muted,
+                if (active) Color.WHITE else navInactive,
                 bold = active,
             ).apply {
                 gravity = Gravity.CENTER
@@ -532,7 +676,13 @@ class MainActivity : Activity() {
 
     private fun pillText(): String = when {
         demo -> "Demonstração"
+        reconnecting -> "Reconectando no ${lastPedalLabel()}"
+        permissionNeeded && !ble.ready -> "Sem permissão de Bluetooth"
         source == Source.PEDAL && identity.isNotBlank() -> "$identity conectado"
+        bleState.startsWith("Lendo") -> bleState
+        bleState.startsWith("Procurando") -> bleState
+        bleState.startsWith("Conectando") -> bleState
+        bleState.startsWith("Reconectando") -> bleState
         source == Source.DESCONECTADO || source == Source.MEMORIA -> "Desconectado"
         else -> bleState
     }
@@ -570,16 +720,19 @@ class MainActivity : Activity() {
         private val name: String,
         private val color: Int,
     ) : View(this) {
+        // A cor vem do construtor, nomeada sem sombra do Paint:
+        // antes o traço lia a cor do próprio pincel, preto, e os
+        // ícones inativos sumiam sobre o preto puro do OLED.
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = dp(2).toFloat()
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            this.color = color
+            color = this@NavIconView.color
         }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            this.color = color
+            color = this@NavIconView.color
         }
 
         override fun onMeasure(w: Int, h: Int) {
@@ -653,7 +806,7 @@ class MainActivity : Activity() {
         }
         for (name in listOf("Pedal", "Presets", "Biblioteca", "Ajustes")) {
             val active = tab == name
-            val fg = if (active) Color.WHITE else muted
+            val fg = if (active) Color.WHITE else navInactive
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -663,7 +816,12 @@ class MainActivity : Activity() {
                 isSelected = active
                 setOnClickListener { goTab(name) }
             }
-            item.addView(NavIconView(name, fg))
+            item.addView(
+                NavIconView(name, fg),
+                LinearLayout.LayoutParams(dp(24), dp(24)).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                },
+            )
             item.addView(
                 text(name, 11f, fg, bold = active).apply {
                     gravity = Gravity.CENTER
@@ -898,11 +1056,21 @@ class MainActivity : Activity() {
         return grid
     }
 
+    /**
+     * Botão da tela Pedal: reconecta no último pedal, ou procura
+     * um novo, e lê sozinho ao conectar. Sem passar por Ajustes
+     * e sem etapa manual de testar leitura.
+     */
     private fun connectFlow() {
-        ensureBlePermissions {
-            goTab("Ajustes")
-            ble.scanAndConnect()
-        }
+        if (tab != "Pedal") tab = "Pedal"
+        startReconnect(auto = false)
+    }
+
+    private fun reconnectButtonLabel(): String = when {
+        reconnecting -> "Reconectando no ${lastPedalLabel()}..."
+        permissionNeeded -> "Permitir Bluetooth e reconectar"
+        lastPedalAddress.isNotBlank() -> "Reconectar no ${lastPedalLabel()}"
+        else -> "Procurar o Tank-G v2"
     }
 
     private fun memoryActions(vertical: Boolean): View {
@@ -913,9 +1081,9 @@ class MainActivity : Activity() {
                 LinearLayout.HORIZONTAL
             }
         }
-        val reconnect = bigButton("Reconectar no Tank-G v2", primary = true) {
+        val reconnect = bigButton(reconnectButtonLabel(), primary = true) {
             connectFlow()
-        }
+        }.apply { isEnabled = !reconnecting }
         val copy = bigButton("Editar cópia na biblioteca", primary = false) {
             val nome = "$presetName (cópia)"
             val items = libraryItems()
@@ -966,14 +1134,42 @@ class MainActivity : Activity() {
             }
             setPadding(dp(20), dp(20), dp(20), dp(20))
         }
+        val kicker = when {
+            reconnecting -> "RECONECTANDO"
+            permissionNeeded -> "PERMISSÃO DE BLUETOOTH"
+            else -> "SEM PEDAL"
+        }
+        val title = when {
+            reconnecting -> "Reconectando no ${lastPedalLabel()}"
+            permissionNeeded -> "Falta permissão de Bluetooth"
+            lastPedalAddress.isNotBlank() -> "Nenhum pedal conectado"
+            else -> "Nenhum pedal conectado"
+        }
+        val body = when {
+            reconnecting ->
+                "Procurando o último pedal por tempo limitado. " +
+                    "Ao conectar, o TankFree lê o preset atual e os 36 sozinho."
+            permissionNeeded ->
+                "O Android precisa da sua permissão para o TankFree " +
+                    "procurar e conectar no pedal. Toque abaixo para " +
+                    "permitir, sem sair desta tela."
+            lastPedalAddress.isNotBlank() ->
+                "Último pedal: ${lastPedalLabel()}. Toque em reconectar " +
+                    "e a leitura acontece sozinha ao conectar. " +
+                    "A biblioteca continua funcionando sem o pedal."
+            else ->
+                "Ligue o Tank-G v2, feche o app oficial e toque em procurar. " +
+                    "Ao conectar, a leitura acontece sozinha. " +
+                    "A biblioteca continua funcionando sem o pedal."
+        }
         card.addView(
-            text("SEM PEDAL", 11f, redSoft, bold = true, spacing = 0.16f).apply {
+            text(kicker, 11f, redSoft, bold = true, spacing = 0.16f).apply {
                 gravity = Gravity.CENTER
             },
         )
         card.addView(
             text(
-                "Nenhum pedal conectado",
+                title,
                 if (wide()) 36f else 27f,
                 paper,
                 bold = true,
@@ -983,16 +1179,23 @@ class MainActivity : Activity() {
             },
         )
         card.addView(
-            text(
-                "Ligue o Tank-G v2, feche o app oficial e toque em procurar. " +
-                    "A biblioteca continua funcionando sem o pedal.",
-                13f,
-                subText,
-            ).apply { gravity = Gravity.CENTER },
+            text(body, 13f, subText).apply { gravity = Gravity.CENTER },
         )
-        card.addView(bigButton("Procurar o Tank-G v2", primary = true) {
-            connectFlow()
-        })
+        if (bleState.isNotBlank() && !reconnecting &&
+            bleState != "Desconectado" && !permissionNeeded
+        ) {
+            card.addView(
+                text(bleState, 12f, muted).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(8), 0, 0)
+                },
+            )
+        }
+        card.addView(
+            bigButton(reconnectButtonLabel(), primary = true) {
+                connectFlow()
+            }.apply { isEnabled = !reconnecting },
+        )
         card.addView(bigButton("Abrir a biblioteca", primary = false) {
             goTab("Biblioteca")
         })
@@ -1209,8 +1412,9 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Ainda não grava no pedal")
             .setMessage(
-                "Nesta primeira versão o TankFree só lê o pedal. " +
-                    "Gravar entra depois que a leitura for confirmada no seu Tank-G v2, " +
+                "Nesta versão o TankFree só lê o pedal, e a leitura " +
+                    "já foi confirmada no seu Tank-G v2. Gravar entra " +
+                    "na próxima etapa, " +
                     "sempre com backup automático dos 36 presets antes e leitura de volta " +
                     "para confirmar. Nada foi enviado ao pedal agora.",
             )
@@ -1234,7 +1438,7 @@ class MainActivity : Activity() {
                     demo ->
                         "Grade de demonstração dos 36 presets. Não veio do seu pedal."
                     else ->
-                        "Os 36 presets aparecem aqui depois de conectar no Tank-G v2 e testar a leitura em Ajustes."
+                        "Os 36 presets aparecem aqui depois de conectar no Tank-G v2. Reconecte na aba Pedal e a leitura acontece sozinha."
                 },
                 13f,
                 muted,
@@ -1266,7 +1470,7 @@ class MainActivity : Activity() {
                         Toast.makeText(
                             this@MainActivity,
                             "Este preset não respondeu na leitura. " +
-                                "Teste a leitura de novo em Ajustes.",
+                                "Reconecte na aba Pedal para ler de novo.",
                             Toast.LENGTH_LONG,
                         ).show()
                     } else if (bankPresets != null || demo) {
@@ -1485,16 +1689,103 @@ class MainActivity : Activity() {
                 muted,
             ).apply { setPadding(0, dp(6), 0, dp(8)) },
         )
-        column.addView(bigButton("Procurar e conectar no Tank-G v2", primary = true) {
-            ensureBlePermissions { ble.scanAndConnect() }
-        })
-        column.addView(bigButton("Testar leitura do pedal", primary = false) {
-            ensureBlePermissions { runReadTest() }
-        })
         column.addView(
             text(
-                "O teste só lê: nome e versão, bloco global, preset atual e os 36 presets guardados. " +
-                    "Nenhum comando de escrita é enviado. Feche o app oficial antes, o pedal aceita uma conexão por vez.",
+                "Reconectar automaticamente no último pedal",
+                15f,
+                paper,
+                bold = true,
+            ).apply { setPadding(0, dp(4), 0, dp(4)) },
+        )
+        column.addView(
+            text(
+                if (lastPedalAddress.isNotBlank()) {
+                    "Último pedal: ${lastPedalLabel()}, guardado só neste " +
+                        "aparelho. Ao abrir o app, ele reconecta e lê " +
+                        "sozinho, por tempo limitado."
+                } else {
+                    "Ao abrir o app, ele reconecta no último pedal e lê " +
+                        "sozinho, por tempo limitado. Nenhum pedal " +
+                        "guardado ainda neste aparelho."
+                },
+                13f,
+                muted,
+            ).apply { setPadding(0, 0, 0, dp(8)) },
+        )
+        val autoRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        fun autoButton(label: String, value: Boolean): Button =
+            Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 14f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                val active = autoReconnect == value
+                setTextColor(if (active) Color.WHITE else paper)
+                background = rounded(
+                    if (active) red else altBg,
+                    999,
+                    if (active) null else altStroke,
+                )
+                setPadding(dp(8), dp(11), dp(8), dp(11))
+                setOnClickListener {
+                    if (autoReconnect != value) {
+                        autoReconnect = value
+                        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+                            .putBoolean("reconectar_automatico", value)
+                            .apply()
+                        render()
+                        if (value && !ble.ready &&
+                            lastPedalAddress.isNotBlank()
+                        ) {
+                            startReconnect(auto = true)
+                        }
+                    }
+                }
+            }
+        autoRow.addView(
+            autoButton("Ligada", true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { setMargins(0, 0, dp(5), 0) },
+        )
+        autoRow.addView(
+            autoButton("Desligada", false),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { setMargins(dp(5), 0, 0, 0) },
+        )
+        column.addView(
+            autoRow,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, 0, 0, dp(12)) },
+        )
+        column.addView(
+            bigButton(
+                if (lastPedalAddress.isNotBlank()) {
+                    "Reconectar no ${lastPedalLabel()}"
+                } else {
+                    "Procurar e conectar no Tank-G v2"
+                },
+                primary = true,
+            ) {
+                startReconnect(auto = false)
+            }.apply { isEnabled = !reconnecting },
+        )
+        column.addView(
+            bigButton("Diagnóstico: reler o pedal", primary = false) {
+                ensureBlePermissions { runFullRead(auto = false) }
+            },
+        )
+        column.addView(
+            text(
+                "Conectar já lê sozinho: preset atual e os 36 presets " +
+                    "guardados. O botão de diagnóstico acima só relê " +
+                    "para conferir, nunca é etapa obrigatória. Tudo " +
+                    "somente leitura, nenhum comando de escrita é " +
+                    "enviado. Feche o app oficial antes, o pedal " +
+                    "aceita uma conexão por vez.",
                 12f,
                 muted,
             ).apply { setPadding(dp(4), dp(4), dp(4), dp(10)) },
@@ -1681,33 +1972,47 @@ class MainActivity : Activity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == reqBlePerms) {
-            if (grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
+            if (grantResults.isNotEmpty() &&
+                grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            ) {
+                permissionNeeded = false
                 pendingBleAction?.invoke()
             } else {
+                permissionNeeded = true
+                bleState = "Sem permissão de Bluetooth"
                 Toast.makeText(
                     this,
-                    "Sem permissão de Bluetooth o TankFree não alcança o pedal.",
+                    "Sem permissão de Bluetooth o TankFree não alcança o pedal. " +
+                        "O botão na tela Pedal pede de novo.",
                     Toast.LENGTH_LONG,
                 ).show()
+                render()
             }
             pendingBleAction = null
         }
     }
 
-    private fun runReadTest() {
-        if (ble.connectedName == null) {
-            Toast.makeText(
-                this,
-                "Conecte no pedal antes de testar a leitura.",
-                Toast.LENGTH_LONG,
-            ).show()
+    private fun runFullRead(auto: Boolean) {
+        if (readingPedal) return
+        if (!ble.ready || ble.connectedName == null) {
+            if (!auto) {
+                Toast.makeText(
+                    this,
+                    "Conecte no pedal antes de reler no diagnóstico.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
             return
         }
-        bleState = "Lendo o pedal"
+        readingPedal = true
+        bleState = "Lendo preset atual"
         render()
         ble.testRead { result ->
             result.onSuccess { read ->
+                readingPedal = false
+                dropRetryUsed = false
                 identity = read.identity
+                ble.connectedAddress?.let { saveLastPedal(read.identity, it) }
                 source = Source.PEDAL
                 val bank = if (read.global.size >= 3) read.global[1].toInt() and 0xFF else 0
                 val slot = if (read.global.size >= 3) read.global[2].toInt() and 0xFF else 0
@@ -1738,7 +2043,15 @@ class MainActivity : Activity() {
                     }
                 }
                 bleState = "Pedal conectado"
-                if (read.warning != null) {
+                if (read.warning != null && auto) {
+                    Toast.makeText(
+                        this,
+                        "Conectado e lido: ${read.identity}. " +
+                            "Aviso: ${read.warning}.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    render()
+                } else if (read.warning != null) {
                     AlertDialog.Builder(this)
                         .setTitle("Leitura parcial, preset atual salvo")
                         .setMessage(
@@ -1762,7 +2075,17 @@ class MainActivity : Activity() {
                     goTab("Pedal")
                 }
             }.onFailure { e ->
+                readingPedal = false
                 bleState = "Falha na leitura"
+                if (auto) {
+                    Toast.makeText(
+                        this,
+                        "Conectou, mas a leitura não fechou: ${e.message}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    render()
+                    return@onFailure
+                }
                 AlertDialog.Builder(this)
                     .setTitle("A leitura não fechou")
                     .setMessage(

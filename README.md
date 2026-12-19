@@ -14,17 +14,24 @@ leitura anterior, a tela inicial mostra o cartão honesto
 anterior, mostra o último preset lido marcado como memória,
 com a data e a cadeia apagada. A demonstração só abre pelo
 botão "Ver demonstração" em Ajustes, claramente marcada. A
-biblioteca local com importar e exportar funciona sem o pedal,
-e o teste de leitura real por Bluetooth fica em Ajustes. Em janela larga,
+biblioteca local com importar e exportar funciona sem o pedal.
+Conectar e ler são um fluxo só: o último pedal fica guardado
+só neste aparelho e, ao abrir o app, ele reconecta e lê o
+preset atual e os 36 sozinho, por tempo limitado, com botão
+Reconectar direto na tela Pedal e opção de desligar em
+Ajustes, seção Conexão. O botão de reler em Ajustes é só
+diagnóstico, nunca etapa obrigatória. Em janela larga,
 a partir de 600dp, a interface vira a de tablet: trilho lateral
 de navegação, duas colunas na aba Pedal com botões giratórios
 maiores e grades largas nas outras abas, em retrato e paisagem.
-A detecção é pela largura da janela, não pelo modelo. O teste só lê:
-nome e versão, bloco global, preset atual, cabeçalho e os 36
-presets guardados um a um, com a imagem inteira só como
-conferência. Se os guardados fecharem parciais, o preset atual
-lido continua salvo e a grade mostra o que leu, com aviso. Gravar no pedal ainda não existe e só entra depois da
-leitura confirmada no aparelho real, com backup automático antes
+A detecção é pela largura da janela, não pelo modelo. A leitura
+só lê: nome e versão, bloco global, preset atual, cabeçalho e
+os 36 presets guardados um a um, com a imagem inteira só como
+conferência, e foi confirmada no pedal real, firmware 96, com
+preset atual e os 36 batendo com o aparelho. Se os guardados
+fecharem parciais, o preset atual lido continua salvo e a
+grade mostra o que leu, com aviso. Gravar no pedal ainda não
+existe e entra na próxima etapa, com backup automático antes
 e leitura de volta para confirmar.
 
 Sem conta, sem nuvem e sem rastreador. A rede só é usada na
@@ -68,7 +75,7 @@ APK sem Gradle, padrão usado neste ambiente:
 
 ```sh
 ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-  ./scripts/build-apk-manual.sh 0.1.2 3
+  ./scripts/build-apk-manual.sh 0.1.3 4
 ```
 
 A chave de assinatura fica fora do repositório, em `.tools/` no
