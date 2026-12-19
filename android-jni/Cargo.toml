@@ -1,0 +1,15 @@
+[package]
+name = "tankfree-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Ponte JNI do TankFree: expõe o núcleo Rust ao Kotlin por comandos JSON"
+
+[lib]
+name = "tankfree"
+crate-type = ["cdylib"]
+
+[dependencies]
+tankfree-core = { path = "../core" }
+jni = "0.21"
+serde_json = "1"

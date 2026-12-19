@@ -1,0 +1,91 @@
+# Protocolo do Tank-G v2: evidências
+
+Notas de interoperabilidade do TankFree, reimplementadas do zero.
+Nenhum código de terceiros foi copiado. Nenhum material do app
+oficial foi usado: as fontes abertas abaixo já provam a leitura
+por Bluetooth, então não foi preciso decompilar o original nesta
+etapa, mesmo com autorização para isso.
+
+## Fontes abertas
+
+1. openvave, de Gustavo Marques, licença MIT.
+   https://github.com/gustavolima00/openvave
+   Biblioteca e ferramenta em Python que falam com o Tank-G por
+   Bluetooth LE. Documenta o canal do fabricante, o formato do
+   quadro, o mapa de endereços e o mapa de bytes do preset, com
+   capturas de um pedal real em firmware 96 e níveis de confiança
+   por afirmação. É a fonte principal da leitura Bluetooth aqui.
+2. mefcs-mcp, de Cayo Aguiar, licença MIT.
+   https://github.com/cayocan/mefcs-mcp
+   Servidor MCP que fala com o Tank-G v2 por USB com o mesmo
+   protocolo do app oficial, testado em firmware 098. Corrobora o
+   mapa de memória, o registro de 21 bytes e a imagem de 758
+   bytes dos 36 presets, igual ao arquivo .atkg.
+3. Catálogo altstrument, página do Tank-G e dos dois projetos.
+   https://altstrument.org/devices/m-vave-tank-g
+   Usado só para localizar as fontes e conferir licenças. O
+   Tank-G Control Center citado lá não tem licença clara e o
+   código saiu do GitHub, então nada dele foi usado.
+
+## O que está provado nas fontes
+
+- O pedal anuncia Bluetooth LE com nome TANK-Gv2_BLE e também tem
+  uma identidade Bluetooth clássica TANK-Gv2 de áudio. O canal de
+  edição é o serviço do fabricante ae40, que só aparece depois de
+  conectar: escrita sem resposta na característica ae41 e
+  notificações na ae42. Há também o serviço padrão BLE-MIDI.
+- O pedal é pedido e resposta: não empurra estado sozinho. Aceita
+  uma conexão Bluetooth por vez, então o app oficial precisa estar
+  fechado.
+- Quadro: 00 59, comando, tamanho do corpo em 3 bytes pouco
+  significativos primeiro, corpo e soma de verificação invertida
+  só do corpo. Consulta de nome e versão é o comando 0x11 com
+  corpo vazio. Leitura de memória é o comando 0x23 com corpo tipo,
+  endereço de 4 bytes e tamanho de 3 bytes. A resposta de leitura
+  repete o prefixo de 8 bytes e traz os dados depois dele.
+  Respostas maiores que uma notificação são remontadas pelo campo
+  de tamanho. Tudo confirmado em pedal real, firmware 96, no
+  openvave.
+- Endereços de leitura usados nesta etapa, todos confirmados:
+  bloco global tipo 4 em 0x20000000 com 4 bytes (banco navegado,
+  banco carregado, slot e modo, base zero), preset atual tipo 4
+  em 0x10000000 com 21 bytes, imagem dos 36 presets guardados
+  tipo 4 em 0x00000000 com 758 bytes (cabeçalho a5 5a mais 36
+  registros de 21 bytes, preset i em 2 mais 21 vezes i).
+- Registro do preset, 21 bytes: liga e desliga de amp, mod, delay
+  e reverb; gate; tipo de amp de 0 a 8; ganho, agudo, médio,
+  grave e volume de 0 a 127; mod fx e velocidade; delay mix e
+  tempo; reverb decay e mix; cab IR de 0 a 8, com 0 desligado;
+  cor do LED em RGB. Mapa confirmado byte a byte no openvave.
+- Mod fx, delay mix e reverb decay são botões com três zonas de
+  tipo. O openvave mediu a divisão em blocos de 44, posições de 1
+  a 40 e zona morta no fim dos dois primeiros blocos. O mefcs-mcp
+  descreve as bases como 0, 43 e 87. Há divergência entre as
+  fontes, então o TankFree mostra o rótulo pela divisão medida no
+  openvave e trata o assunto como observado, não fechado.
+
+## O que é hipótese ou falta provar
+
+- O firmware do pedal de teste ainda não foi lido. As fontes
+  provam leitura em firmware 96 por Bluetooth e em 098 por USB.
+  Se o dele for outro, a leitura precisa ser confirmada no
+  aparelho dele antes de qualquer escrita.
+- Nomes de amp e de cab por posição variam entre revisões do
+  manual. O TankFree mostra número de tipo e de slot por enquanto,
+  sem nome de modelo.
+- A conversão do byte de tempo do delay para milissegundos não
+  está provada. Na demonstração aparece 320 ms como na prévia
+  aprovada. Depois da leitura real, o app mostra o valor cru.
+- Escrita de preset, seleção de preset e commit estão descritos
+  nas fontes, mas ficam fora desta etapa por decisão de segurança.
+  Só entram depois da leitura confirmada no pedal real, com
+  backup automático antes, lista de endereços permitidos e
+  leitura de volta para confirmar.
+
+## Trava no código
+
+O núcleo Rust só monta quadros de consulta e de leitura, e a
+leitura só aceita a lista fechada de tipo, endereço e tamanho
+acima. Qualquer outro pedido é recusado antes de chegar ao
+Bluetooth. Não existe comando de escrita no pedal neste código.
+Firmware, reparo e restauração de fábrica ficam fora sempre.

@@ -1,0 +1,57 @@
+<style>
+*{box-sizing:border-box;font-family:system-ui,sans-serif}.wrap{background:var(--hatch-widget-bg);padding:14px}
+.tablet{max-width:980px;margin:auto;background:radial-gradient(120% 90% at 50% 0%,#4a1620 0%,#241016 55%,#160a0e 100%);color:#fff7ed;border-radius:28px;box-shadow:0 18px 42px rgba(0,0,0,.4);display:flex;overflow:hidden}
+.rail{width:112px;flex:0 0 112px;background:rgba(22,10,14,.59);padding:24px 12px;display:flex;flex-direction:column;align-items:center}
+.rail .logo{font-size:19px;font-weight:900}.rail .logo span{color:#fbbf24}
+.rail nav{margin-top:28px;width:100%;display:flex;flex-direction:column;gap:10px}
+.rail nav div{text-align:center;padding:14px 6px;border-radius:16px;background:rgba(255,247,237,.07);color:#cbb9a8;font-size:14px}
+.rail nav div.on{background:#f59e0b;color:#2b1600;font-weight:800}
+.rail .demo{margin-top:auto;color:#fde68a;font-size:11px;font-weight:700}
+.main{flex:1;padding:20px 28px 28px;min-width:0}
+.top{display:flex;justify-content:space-between;align-items:center}.top .logo{font-size:30px;font-weight:900;letter-spacing:-.03em}.top .logo span{color:#fbbf24}
+.pill{border:1px solid rgba(251,191,36,.55);color:#fde68a;background:rgba(251,191,36,.12);padding:6px 10px;border-radius:999px;font-size:11px;font-weight:700}
+.cols{display:flex;gap:28px;margin-top:22px}.left{flex:1.25;min-width:0}.right{flex:1;min-width:0}
+.preset{background:linear-gradient(135deg,rgba(251,191,36,.22),rgba(255,255,255,.05));border:1px solid rgba(255,247,237,.16);border-radius:24px;padding:18px;margin-bottom:14px}
+.preset small{color:#fcd34d;letter-spacing:.16em;font-size:11px}.preset h1{margin:5px 0;font-size:42px;line-height:1.05}.preset p{margin:0;color:#e7d8c9;font-size:13px}
+.chain{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.block{background:rgba(255,247,237,.07);border:1px solid rgba(255,247,237,.13);border-radius:20px;padding:18px 14px;text-align:center}
+.block b{display:block;font-size:15px;letter-spacing:.08em}.block span{font-size:14px;color:#fcd34d}
+.knob{width:76px;height:76px;margin:12px auto 2px;border-radius:50%;background:conic-gradient(#f59e0b 0 62%,rgba(255,247,237,.16) 62% 100%);position:relative}
+.knob:after{content:"";position:absolute;inset:14px;border-radius:50%;background:#2b1218;box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}
+.hint{color:#cbb9a8;font-size:14px;margin:14px 4px 0}
+.right h2{font-size:18px;margin:2px 4px 10px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.slot{text-align:center;padding:18px 0;border-radius:14px;background:rgba(255,247,237,.07);font-weight:800;font-size:19px}
+.slot.on{background:#f59e0b;color:#2b1600}
+.actions{margin-top:16px;display:flex;flex-direction:column;gap:10px}
+.btn{border:0;border-radius:16px;padding:14px;font-weight:850;font-size:17px;background:#fbbf24;color:#2b1600}
+.alt{background:rgba(255,247,237,.1);color:#fff7ed}
+.note{max-width:980px;margin:12px auto 0;color:var(--hatch-widget-muted);font-size:13px;line-height:1.45}
+@media(max-width:760px){.cols{flex-direction:column}.rail{width:88px;flex-basis:88px}.preset h1{font-size:34px}}
+</style><div class="wrap"><div class="tablet">
+<aside class="rail"><div class="logo">Tank<span>Free</span></div>
+<nav><div class="on">Pedal</div><div>Presets</div><div>Biblioteca</div><div>Ajustes</div></nav>
+<div class="demo">Demonstração</div></aside>
+<div class="main">
+<div class="top"><div class="logo">Tank<span>Free</span></div><div class="pill">Demonstração</div></div>
+<div class="cols">
+<div class="left">
+<div class="preset"><small>PRESET 07 · BANCO B</small><h1>Yesterday limpo</h1><p>Demonstração. Conecte e teste a leitura em Ajustes</p></div>
+<div class="chain">
+<div class="block"><b>GATE</b><span>suave</span><div class="knob"></div></div>
+<div class="block"><b>AMP</b><span>clean 03</span><div class="knob"></div></div>
+<div class="block"><b>CAB IR</b><span>slot 02</span><div class="knob"></div></div>
+<div class="block"><b>MOD</b><span>chorus</span><div class="knob"></div></div>
+<div class="block"><b>DELAY</b><span>320 ms</span><div class="knob"></div></div>
+<div class="block"><b>REVERB</b><span>sala</span><div class="knob"></div></div>
+</div>
+<p class="hint">Arraste um bloco para ajustar. Toque para ligar ou desligar Amp, Mod, Delay e Reverb.</p>
+</div>
+<div class="right">
+<h2>Presets rápidos</h2>
+<div class="grid"><div class="slot">01</div><div class="slot">02</div><div class="slot">03</div><div class="slot">04</div><div class="slot">05</div><div class="slot">06</div><div class="slot on">07</div><div class="slot">08</div></div>
+<div class="actions"><button class="btn">Salvar no pedal</button><button class="btn alt">Importar</button></div>
+</div>
+</div>
+</div></div>
+<p class="note">Tela de tablet em paisagem, fiel ao implementado: trilho lateral de navegação, preset e cadeia com botões giratórios maiores de um lado, grade de presets e ações do outro. Em retrato a grade rápida vira duas colunas e o resto se mantém. A troca é pela largura da janela, a partir de 600dp, então vale em qualquer tablet e em janela dividida. No celular nada muda.</p></div>

@@ -1,0 +1,33 @@
+<style>
+*{box-sizing:border-box;font-family:system-ui,sans-serif}
+.wrap{background:var(--hatch-widget-bg);color:var(--hatch-widget-text);padding:14px}
+.phone{max-width:380px;margin:0 auto;background:linear-gradient(160deg,#101820,#0b2e2a);border-radius:28px;padding:18px;color:#eef7f4;box-shadow:0 12px 32px rgba(0,0,0,.35)}
+.top{display:flex;justify-content:space-between;align-items:center}
+.logo{font-size:24px;font-weight:800}.logo span{color:#2dd4bf}
+.pill{background:rgba(45,212,191,.16);color:#5eead4;border:1px solid rgba(45,212,191,.45);padding:5px 10px;border-radius:999px;font-size:12px}
+.preset{margin:18px 0;background:linear-gradient(135deg,rgba(45,212,191,.28),rgba(255,255,255,.06));border:1px solid rgba(255,255,255,.14);border-radius:20px;padding:16px}
+.preset small{color:#99f6e4}.preset h2{margin:4px 0;font-size:28px}.preset p{margin:0;color:#cbd5e1;font-size:13px}
+.chain{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.block{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:11px;min-height:86px}
+.block b{display:block;font-size:13px}.block span{font-size:11px;color:#a7f3d0}.knob{width:34px;height:34px;border-radius:50%;margin:8px auto 0;background:conic-gradient(#2dd4bf 0 65%,#334155 65% 100%);position:relative}.knob:after{content:"";position:absolute;inset:7px;border-radius:50%;background:#0f172a}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}
+.slot{padding:10px 0;text-align:center;border-radius:12px;background:rgba(255,255,255,.07);font-weight:700}.slot.on{background:#14b8a6;color:#042f2e}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:14px}.btn{border:0;border-radius:14px;padding:12px;font-weight:800;background:#2dd4bf;color:#042f2e}.btn.alt{background:rgba(255,255,255,.1);color:#eef7f4}
+.nav{display:flex;justify-content:space-around;margin-top:16px;color:#94a3b8;font-size:12px}.nav b{color:#5eead4}
+.note{max-width:380px;margin:12px auto 0;color:var(--hatch-widget-muted);font-size:13px;line-height:1.45}
+</style>
+<div class="wrap"><div class="phone">
+<div class="top"><div class="logo">Tank<span>Free</span></div><div class="pill">Tank-G conectado</div></div>
+<div class="preset"><small>PRESET 07 · BANCO B</small><h2>Yesterday limpo</h2><p>Backup automático antes de gravar · LED verde</p></div>
+<div class="chain">
+<div class="block"><b>Gate</b><span>Suave</span><div class="knob"></div></div>
+<div class="block"><b>Amplificador</b><span>Clean 03</span><div class="knob"></div></div>
+<div class="block"><b>Caixa IR</b><span>Slot 02</span><div class="knob"></div></div>
+<div class="block"><b>Modulação</b><span>Chorus</span><div class="knob"></div></div>
+<div class="block"><b>Delay</b><span>320 ms</span><div class="knob"></div></div>
+<div class="block"><b>Reverb</b><span>Sala</span><div class="knob"></div></div>
+</div>
+<div class="grid"><div class="slot">01</div><div class="slot">02</div><div class="slot">03</div><div class="slot">04</div><div class="slot">05</div><div class="slot">06</div><div class="slot on">07</div><div class="slot">08</div></div>
+<div class="actions"><button class="btn">Salvar no pedal</button><button class="btn alt">Importar preset</button></div>
+<div class="nav"><b>Pedal</b><span>Presets</span><span>Biblioteca</span><span>Ajustes</span></div>
+</div><p class="note">Prévia navegável em conceito: cadeia de efeitos, 36 presets, biblioteca com importar e exportar, backup antes de gravar. Android em Kotlin com núcleo em Rust, Bluetooth primeiro, sem firmware e sem restauração de fábrica.</p></div>

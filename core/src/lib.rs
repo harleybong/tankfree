@@ -1,0 +1,574 @@
+//! Núcleo do TankFree.
+//!
+//! Cuida do modelo de preset do M-VAVE Tank-G v2 (registro de 21
+//! bytes), dos quadros de leitura do canal Bluetooth do fabricante
+//! e do formato local de importação e exportação. Nesta etapa o
+//! núcleo só monta comandos de leitura (consulta de nome e versão e
+//! leitura de memória). Comando de escrita no pedal não existe aqui
+//! de propósito: gravar só entra depois da leitura confirmada no
+//! aparelho real, com backup antes e leitura de volta.
+//!
+//! Fatos de protocolo reimplementados do zero a partir de fontes
+//! abertas citadas em PROTOCOLO.md. Nenhum código de terceiros foi
+//! copiado.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+pub const PRESET_LEN: usize = 21;
+pub const PRESET_COUNT: usize = 36;
+pub const BANK_LEN: usize = 2 + PRESET_LEN * PRESET_COUNT; // 758
+
+pub const CMD_QUERY: u8 = 0x11;
+pub const CMD_READ: u8 = 0x23;
+
+/// Preset no formato cru do pedal, 21 bytes. Os nomes dos campos
+/// seguem o mapa de bytes documentado nas fontes abertas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Preset {
+    pub amp_on: u8,
+    pub mod_on: u8,
+    pub delay_on: u8,
+    pub reverb_on: u8,
+    pub noise_gate: u8,
+    pub amp_type: u8,
+    pub gain: u8,
+    pub treble: u8,
+    pub middle: u8,
+    pub bass: u8,
+    pub volume: u8,
+    pub mod_fx: u8,
+    pub mod_speed: u8,
+    pub delay_mix: u8,
+    pub delay_time: u8,
+    pub reverb_decay: u8,
+    pub reverb_mix: u8,
+    pub ir_cab: u8,
+    pub led: [u8; 3],
+}
+
+impl Preset {
+    pub fn from_bytes(b: &[u8]) -> Result<Self, String> {
+        if b.len() != PRESET_LEN {
+            return Err(format!(
+                "preset precisa de {PRESET_LEN} bytes, vieram {}",
+                b.len()
+            ));
+        }
+        let p = Preset {
+            amp_on: b[0],
+            mod_on: b[1],
+            delay_on: b[2],
+            reverb_on: b[3],
+            noise_gate: b[4],
+            amp_type: b[5],
+            gain: b[6],
+            treble: b[7],
+            middle: b[8],
+            bass: b[9],
+            volume: b[10],
+            mod_fx: b[11],
+            mod_speed: b[12],
+            delay_mix: b[13],
+            delay_time: b[14],
+            reverb_decay: b[15],
+            reverb_mix: b[16],
+            ir_cab: b[17],
+            led: [b[18], b[19], b[20]],
+        };
+        p.validate()?;
+        Ok(p)
+    }
+
+    pub fn to_bytes(&self) -> [u8; PRESET_LEN] {
+        [
+            self.amp_on,
+            self.mod_on,
+            self.delay_on,
+            self.reverb_on,
+            self.noise_gate,
+            self.amp_type,
+            self.gain,
+            self.treble,
+            self.middle,
+            self.bass,
+            self.volume,
+            self.mod_fx,
+            self.mod_speed,
+            self.delay_mix,
+            self.delay_time,
+            self.reverb_decay,
+            self.reverb_mix,
+            self.ir_cab,
+            self.led[0],
+            self.led[1],
+            self.led[2],
+        ]
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        for (nome, v) in [
+            ("amp_on", self.amp_on),
+            ("mod_on", self.mod_on),
+            ("delay_on", self.delay_on),
+            ("reverb_on", self.reverb_on),
+        ] {
+            if v > 1 {
+                return Err(format!("{nome} precisa ser 0 ou 1, veio {v}"));
+            }
+        }
+        if self.amp_type > 8 {
+            return Err(format!("amp_type fora de 0 a 8: {}", self.amp_type));
+        }
+        if self.ir_cab > 8 {
+            return Err(format!("ir_cab fora de 0 a 8: {}", self.ir_cab));
+        }
+        for (nome, v) in [
+            ("noise_gate", self.noise_gate),
+            ("gain", self.gain),
+            ("treble", self.treble),
+            ("middle", self.middle),
+            ("bass", self.bass),
+            ("volume", self.volume),
+            ("mod_fx", self.mod_fx),
+            ("mod_speed", self.mod_speed),
+            ("delay_mix", self.delay_mix),
+            ("delay_time", self.delay_time),
+            ("reverb_decay", self.reverb_decay),
+            ("reverb_mix", self.reverb_mix),
+        ] {
+            if v > 127 {
+                return Err(format!("{nome} fora de 0 a 127: {v}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Preset de demonstração da prévia aprovada, só para a tela
+    /// inicial antes de qualquer leitura real do pedal.
+    pub fn demo() -> Self {
+        Preset {
+            amp_on: 1,
+            mod_on: 1,
+            delay_on: 1,
+            reverb_on: 1,
+            noise_gate: 15,
+            amp_type: 2,
+            gain: 45,
+            treble: 60,
+            middle: 55,
+            bass: 50,
+            volume: 55,
+            mod_fx: 20,
+            mod_speed: 35,
+            delay_mix: 25,
+            delay_time: 40,
+            reverb_decay: 20,
+            reverb_mix: 35,
+            ir_cab: 2,
+            led: [0xF5, 0x9E, 0x0B],
+        }
+    }
+}
+
+/// Rótulo de um byte com três zonas de tipo (mod, delay e reverb).
+/// A divisão em blocos de 44 com posições 1 a 40 e zona morta no
+/// fim de cada bloco foi observada nas fontes abertas; os nomes
+/// das zonas vêm do manual citado por elas.
+pub fn typed_label(field: &str, raw: u8) -> String {
+    let names: [&str; 3] = match field {
+        "mod_fx" => ["chorus", "phaser", "tremolo"],
+        "delay_mix" => ["analog", "tape", "dual"],
+        "reverb_decay" => ["room", "spring", "cloud"],
+        _ => return raw.to_string(),
+    };
+    let zone = (raw / 44).min(2) as usize;
+    let pos = raw % 44;
+    if pos >= 40 && zone < 2 {
+        format!("{} (zona morta)", names[zone])
+    } else {
+        format!("{} {}", names[zone], pos + 1)
+    }
+}
+
+fn checksum(body: &[u8]) -> u8 {
+    let sum: u32 = body.iter().map(|b| *b as u32).sum();
+    !(sum as u8)
+}
+
+fn frame(cmd: u8, body: &[u8]) -> Vec<u8> {
+    let n = body.len() as u32;
+    let mut out = vec![
+        0x00,
+        0x59,
+        cmd,
+        (n & 0xFF) as u8,
+        ((n >> 8) & 0xFF) as u8,
+        ((n >> 16) & 0xFF) as u8,
+    ];
+    out.extend_from_slice(body);
+    out.push(checksum(body));
+    out
+}
+
+/// Consulta de nome e versão. Pedido provado nas fontes abertas:
+/// a resposta traz texto como TANK-Gv2_096 com zeros no fim.
+pub fn frame_query() -> Vec<u8> {
+    frame(CMD_QUERY, &[])
+}
+
+/// Leituras permitidas nesta etapa. Qualquer outro endereço,
+/// tipo ou tamanho é recusado aqui, antes de chegar ao Bluetooth.
+fn read_allowed(tipo: u8, addr: u32, len: u32) -> bool {
+    match (tipo, addr, len) {
+        (5, 0xD000_0000, 32) => true,  // bloco de informações do aparelho
+        (4, 0x2000_0000, 4) => true,   // bloco global: banco, slot, modo
+        (4, 0x1000_0000, 21) => true,  // preset atual
+        (4, 0xD000_0000, 1) => true,   // byte de estado
+        (4, 0x0000_0000, 758) => true, // imagem dos 36 presets guardados
+        (4, a, 21) if a >= 2 && (a - 2) % 21 == 0 && (a - 2) / 21 < 36 => true,
+        _ => false,
+    }
+}
+
+pub fn frame_read(tipo: u8, addr: u32, len: u32) -> Result<Vec<u8>, String> {
+    if !read_allowed(tipo, addr, len) {
+        return Err(format!(
+            "leitura fora da lista permitida: tipo {tipo}, endereço {addr:#010x}, {len} bytes"
+        ));
+    }
+    let mut body = Vec::with_capacity(8);
+    body.push(tipo);
+    body.extend_from_slice(&addr.to_le_bytes());
+    body.extend_from_slice(&len.to_le_bytes()[..3]);
+    Ok(frame(CMD_READ, &body))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub cmd: u8,
+    pub body: Vec<u8>,
+}
+
+/// Confere marcador, tamanho e soma de verificação de um quadro
+/// completo vindo do pedal.
+pub fn parse_frame(bytes: &[u8]) -> Result<Reply, String> {
+    if bytes.len() < 7 {
+        return Err(format!("quadro curto demais: {} bytes", bytes.len()));
+    }
+    if bytes[0] != 0x00 || bytes[1] != 0x59 {
+        return Err("quadro sem o marcador esperado".into());
+    }
+    let n = (bytes[3] as usize) | ((bytes[4] as usize) << 8) | ((bytes[5] as usize) << 16);
+    if bytes.len() != 6 + n + 1 {
+        return Err(format!(
+            "tamanho do quadro não bate: cabeçalho diz {n} de corpo, vieram {} bytes",
+            bytes.len()
+        ));
+    }
+    let body = &bytes[6..6 + n];
+    if checksum(body) != bytes[6 + n] {
+        return Err("soma de verificação do quadro não bate".into());
+    }
+    Ok(Reply {
+        cmd: bytes[2],
+        body: body.to_vec(),
+    })
+}
+
+/// Junta notificações Bluetooth até fechar quadros completos,
+/// usando o campo de tamanho do cabeçalho. A resposta da imagem
+/// dos 36 presets passa de uma notificação.
+#[derive(Default)]
+pub struct Reassembler {
+    buf: Vec<u8>,
+}
+
+impl Reassembler {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn feed(&mut self, chunk: &[u8]) -> Result<Vec<Reply>, String> {
+        self.buf.extend_from_slice(chunk);
+        let mut out = Vec::new();
+        loop {
+            if self.buf.len() < 6 {
+                break;
+            }
+            if self.buf[0] != 0x00 || self.buf[1] != 0x59 {
+                return Err("resposta sem o marcador esperado".into());
+            }
+            let n = (self.buf[3] as usize)
+                | ((self.buf[4] as usize) << 8)
+                | ((self.buf[5] as usize) << 16);
+            let total = 6 + n + 1;
+            if self.buf.len() < total {
+                break;
+            }
+            let frame_bytes: Vec<u8> = self.buf.drain(..total).collect();
+            out.push(parse_frame(&frame_bytes)?);
+        }
+        Ok(out)
+    }
+}
+
+/// Confere a imagem dos 36 presets guardados e devolve os 36
+/// registros. O cabeçalho a5 5a é o marcador documentado.
+pub fn decode_bank(bytes: &[u8]) -> Result<Vec<Preset>, String> {
+    if bytes.len() != BANK_LEN {
+        return Err(format!(
+            "imagem do banco precisa de {BANK_LEN} bytes, vieram {}",
+            bytes.len()
+        ));
+    }
+    if bytes[0] != 0xA5 || bytes[1] != 0x5A {
+        return Err("imagem do banco sem o cabeçalho esperado".into());
+    }
+    let mut out = Vec::with_capacity(PRESET_COUNT);
+    for i in 0..PRESET_COUNT {
+        let start = 2 + i * PRESET_LEN;
+        out.push(Preset::from_bytes(&bytes[start..start + PRESET_LEN])?);
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PresetFile {
+    pub formato: String,
+    pub versao: u32,
+    pub nome: String,
+    pub bytes: Vec<u8>,
+}
+
+pub fn export_json(nome: &str, preset: &Preset) -> Result<String, String> {
+    let f = PresetFile {
+        formato: "tankfree-preset".into(),
+        versao: 1,
+        nome: nome.trim().to_string(),
+        bytes: preset.to_bytes().to_vec(),
+    };
+    serde_json::to_string_pretty(&f).map_err(|e| e.to_string())
+}
+
+pub fn import_json(text: &str) -> Result<(String, Preset), String> {
+    let f: PresetFile = serde_json::from_str(text)
+        .map_err(|_| "arquivo não é um preset do TankFree".to_string())?;
+    if f.formato != "tankfree-preset" || f.versao != 1 {
+        return Err("formato ou versão de preset não reconhecidos".into());
+    }
+    let preset = Preset::from_bytes(&f.bytes)?;
+    let nome = if f.nome.trim().is_empty() {
+        "Preset importado".to_string()
+    } else {
+        f.nome.trim().to_string()
+    };
+    Ok((nome, preset))
+}
+
+pub fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn from_hex(s: &str) -> Result<Vec<u8>, String> {
+    let clean: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    if !clean.len().is_multiple_of(2) {
+        return Err("hex com tamanho ímpar".into());
+    }
+    (0..clean.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&clean[i..i + 2], 16).map_err(|_| "hex inválido".to_string()))
+        .collect()
+}
+
+fn preset_json(p: &Preset) -> Value {
+    json!({
+        "bytes": p.to_bytes().to_vec(),
+        "amp_on": p.amp_on, "mod_on": p.mod_on,
+        "delay_on": p.delay_on, "reverb_on": p.reverb_on,
+        "noise_gate": p.noise_gate, "amp_type": p.amp_type,
+        "gain": p.gain, "treble": p.treble, "middle": p.middle,
+        "bass": p.bass, "volume": p.volume,
+        "mod_fx": p.mod_fx, "mod_speed": p.mod_speed,
+        "delay_mix": p.delay_mix, "delay_time": p.delay_time,
+        "reverb_decay": p.reverb_decay, "reverb_mix": p.reverb_mix,
+        "ir_cab": p.ir_cab, "led": p.led.to_vec(),
+        "mod_label": typed_label("mod_fx", p.mod_fx),
+        "delay_label": typed_label("delay_mix", p.delay_mix),
+        "reverb_label": typed_label("reverb_decay", p.reverb_decay),
+    })
+}
+
+fn bytes_arg(v: &Value, key: &str) -> Result<Vec<u8>, String> {
+    if let Some(hex) = v.get(key).and_then(|x| x.as_str()) {
+        return from_hex(hex);
+    }
+    let arr = v
+        .get(key)
+        .and_then(|x| x.as_array())
+        .ok_or_else(|| format!("faltou {key}"))?;
+    arr.iter()
+        .map(|x| {
+            x.as_u64()
+                .filter(|n| *n <= 255)
+                .map(|n| n as u8)
+                .ok_or_else(|| format!("byte inválido em {key}"))
+        })
+        .collect()
+}
+
+/// Fronteira com o Kotlin: comando JSON entra, resposta JSON sai.
+pub fn command(input: &str) -> String {
+    let result: Result<Value, String> = (|| {
+        let v: Value = serde_json::from_str(input).map_err(|e| e.to_string())?;
+        let cmd = v.get("cmd").and_then(|c| c.as_str()).unwrap_or("");
+        match cmd {
+            "version" => Ok(json!({"ok": true, "version": env!("CARGO_PKG_VERSION")})),
+            "demo_preset" => Ok(json!({"ok": true, "preset": preset_json(&Preset::demo())})),
+            "decode_preset" => {
+                let p = Preset::from_bytes(&bytes_arg(&v, "bytes")?)?;
+                Ok(json!({"ok": true, "preset": preset_json(&p)}))
+            }
+            "export_json" => {
+                let nome = v.get("nome").and_then(|n| n.as_str()).unwrap_or("Preset");
+                let p = Preset::from_bytes(&bytes_arg(&v, "bytes")?)?;
+                Ok(json!({"ok": true, "text": export_json(nome, &p)?}))
+            }
+            "import_json" => {
+                let text = v
+                    .get("text")
+                    .and_then(|t| t.as_str())
+                    .ok_or("faltou o texto do arquivo")?;
+                let (nome, p) = import_json(text)?;
+                Ok(json!({"ok": true, "nome": nome, "preset": preset_json(&p)}))
+            }
+            "frame_query" => Ok(json!({"ok": true, "hex": to_hex(&frame_query())})),
+            "frame_read" => {
+                let tipo = v.get("tipo").and_then(|t| t.as_u64()).unwrap_or(4) as u8;
+                let addr = v.get("addr").and_then(|a| a.as_u64()).unwrap_or(0) as u32;
+                let len = v.get("len").and_then(|l| l.as_u64()).unwrap_or(0) as u32;
+                Ok(json!({"ok": true, "hex": to_hex(&frame_read(tipo, addr, len)?)}))
+            }
+            "parse_reply" => {
+                let r = parse_frame(&bytes_arg(&v, "hex")?)?;
+                Ok(json!({
+                    "ok": true, "cmd": r.cmd, "body_hex": to_hex(&r.body),
+                    "body": r.body,
+                }))
+            }
+            "decode_bank" => {
+                let presets = decode_bank(&bytes_arg(&v, "hex")?)?;
+                let list: Vec<Value> = presets.iter().map(preset_json).collect();
+                Ok(json!({"ok": true, "presets": list}))
+            }
+            _ => Err(format!("comando desconhecido: {cmd}")),
+        }
+    })();
+    match result {
+        Ok(v) => v.to_string(),
+        Err(e) => json!({"ok": false, "error": e}).to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quadro_de_consulta_bate_com_a_fonte() {
+        assert_eq!(to_hex(&frame_query()), "005911000000ff");
+    }
+
+    #[test]
+    fn quadro_de_leitura_do_preset_atual_bate_com_a_fonte() {
+        // Exemplo trabalhado da documentação aberta do openvave.
+        let f = frame_read(4, 0x1000_0000, 21).unwrap();
+        assert_eq!(to_hex(&f), "0059230800000400000010150000d6");
+    }
+
+    #[test]
+    fn leitura_fora_da_lista_e_recusada() {
+        assert!(frame_read(4, 0xF000_0000, 0).is_err());
+        assert!(frame_read(4, 0xE000_0000, 1).is_err());
+        assert!(frame_read(4, 0x1000_0000, 22).is_err());
+        assert!(frame_read(6, 0, 4096).is_err());
+    }
+
+    #[test]
+    fn resposta_com_soma_errada_e_recusada() {
+        let mut f = frame_query();
+        let last = f.len() - 1;
+        f[last] ^= 0xFF;
+        assert!(parse_frame(&f).is_err());
+    }
+
+    #[test]
+    fn remontagem_junta_notificacoes() {
+        // Resposta sintética de leitura do preset atual, partida
+        // em duas notificações.
+        let data: Vec<u8> = (0..21u8).collect();
+        let mut body = vec![4u8];
+        body.extend_from_slice(&0x1000_0000u32.to_le_bytes());
+        body.extend_from_slice(&21u32.to_le_bytes()[..3]);
+        body.extend_from_slice(&data);
+        let wire = frame(CMD_READ, &body);
+        let mut r = Reassembler::new();
+        assert!(r.feed(&wire[..10]).unwrap().is_empty());
+        let out = r.feed(&wire[10..]).unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].cmd, CMD_READ);
+        assert_eq!(&out[0].body[8..], &data[..]);
+    }
+
+    #[test]
+    fn preset_demo_valida_e_volta_igual() {
+        let p = Preset::demo();
+        assert_eq!(Preset::from_bytes(&p.to_bytes()).unwrap(), p);
+    }
+
+    #[test]
+    fn preset_fora_da_faixa_e_recusado() {
+        let mut b = Preset::demo().to_bytes();
+        b[5] = 9;
+        assert!(Preset::from_bytes(&b).is_err());
+        let mut b = Preset::demo().to_bytes();
+        b[6] = 200;
+        assert!(Preset::from_bytes(&b).is_err());
+    }
+
+    #[test]
+    fn banco_de_36_presets_decodifica() {
+        let mut img = vec![0xA5, 0x5A];
+        for _ in 0..36 {
+            img.extend_from_slice(&Preset::demo().to_bytes());
+        }
+        assert_eq!(decode_bank(&img).unwrap().len(), 36);
+        img[0] = 0;
+        assert!(decode_bank(&img).is_err());
+    }
+
+    #[test]
+    fn exportar_e_importar_preset_local() {
+        let p = Preset::demo();
+        let text = export_json("Yesterday limpo", &p).unwrap();
+        let (nome, back) = import_json(&text).unwrap();
+        assert_eq!(nome, "Yesterday limpo");
+        assert_eq!(back, p);
+        assert!(import_json("{}").is_err());
+    }
+
+    #[test]
+    fn rotulos_de_zona() {
+        assert_eq!(typed_label("mod_fx", 0), "chorus 1");
+        assert_eq!(typed_label("reverb_decay", 43), "room (zona morta)");
+        assert_eq!(typed_label("delay_mix", 127), "dual 40");
+    }
+
+    #[test]
+    fn comando_json_de_leitura() {
+        let out = command(r#"{"cmd":"frame_read","tipo":4,"addr":268435456,"len":21}"#);
+        assert!(out.contains("0059230800000400000010150000d6"), "{out}");
+        let out = command(r#"{"cmd":"frame_read","tipo":4,"addr":4026531840,"len":0}"#);
+        assert!(out.contains("\"ok\":false"), "{out}");
+    }
+}

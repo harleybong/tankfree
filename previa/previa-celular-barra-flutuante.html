@@ -1,0 +1,36 @@
+<style>
+*{box-sizing:border-box;font-family:system-ui,sans-serif}.wrap{background:var(--hatch-widget-bg);padding:14px}
+.phone{max-width:380px;margin:auto;background:radial-gradient(120% 90% at 50% 0%,#4a1620 0%,#241016 55%,#160a0e 100%);color:#fff7ed;border-radius:34px;padding:20px 20px 14px;box-shadow:0 18px 42px rgba(0,0,0,.4)}
+.top{display:flex;justify-content:space-between;align-items:center}.logo{font-size:23px;font-weight:900;letter-spacing:-.03em}.logo span{color:#fbbf24}.pill{border:1px solid rgba(251,191,36,.55);color:#fde68a;background:rgba(251,191,36,.12);padding:6px 10px;border-radius:999px;font-size:11px;font-weight:700}
+.preset{margin:18px 0;background:linear-gradient(135deg,rgba(251,191,36,.22),rgba(255,255,255,.05));border:1px solid rgba(255,247,237,.16);border-radius:24px;padding:18px}
+.preset small{color:#fcd34d;letter-spacing:.16em;font-size:11px}.preset h1{margin:5px 0;font-size:31px;line-height:1.05}.preset p{margin:0;color:#e7d8c9;font-size:13px}
+.chain{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.block{background:rgba(255,247,237,.07);border:1px solid rgba(255,247,237,.13);border-radius:20px;padding:12px;text-align:center}.block b{display:block;font-size:12px;letter-spacing:.08em}.block span{font-size:11px;color:#fcd34d}
+.knob{width:44px;height:44px;margin:10px auto 2px;border-radius:50%;background:conic-gradient(#f59e0b 0 62%,rgba(255,247,237,.16) 62% 100%);position:relative}.knob:after{content:"";position:absolute;inset:8px;border-radius:50%;background:#2b1218;box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}.slot{text-align:center;padding:11px 0;border-radius:14px;background:rgba(255,247,237,.07);font-weight:800}.slot.on{background:#f59e0b;color:#2b1600}
+.actions{display:grid;grid-template-columns:1.25fr 1fr;gap:9px;margin-top:14px}.btn{border:0;border-radius:16px;padding:14px;font-weight:850;background:#fbbf24;color:#2b1600}.alt{background:rgba(255,247,237,.1);color:#fff7ed}
+.bar{display:flex;gap:4px;margin:22px -4px 0;padding:7px 8px;border-radius:32px;background:rgba(43,18,24,.92);border:1px solid rgba(251,191,36,.43);box-shadow:0 14px 30px rgba(0,0,0,.55)}
+.bar .item{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 4px;border-radius:999px;color:#cbb9a8;font-size:11px}
+.bar .item.on{background:#f59e0b;color:#2b1600;font-weight:800}
+.bar svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.bar svg .f{fill:currentColor;stroke:none}
+.note{max-width:380px;margin:12px auto 0;color:var(--hatch-widget-muted);font-size:13px;line-height:1.45}
+</style><div class="wrap"><div class="phone">
+<div class="top"><div class="logo">Tank<span>Free</span></div><div class="pill">Demonstração</div></div>
+<div class="preset"><small>PRESET 07 · BANCO B</small><h1>Yesterday limpo</h1><p>Demonstração. Conecte e teste a leitura em Ajustes</p></div>
+<div class="chain">
+<div class="block"><b>GATE</b><span>suave</span><div class="knob"></div></div>
+<div class="block"><b>AMP</b><span>clean 03</span><div class="knob"></div></div>
+<div class="block"><b>CAB IR</b><span>slot 02</span><div class="knob"></div></div>
+<div class="block"><b>MOD</b><span>chorus</span><div class="knob"></div></div>
+<div class="block"><b>DELAY</b><span>320 ms</span><div class="knob"></div></div>
+<div class="block"><b>REVERB</b><span>sala</span><div class="knob"></div></div>
+</div>
+<div class="grid"><div class="slot">01</div><div class="slot">02</div><div class="slot">03</div><div class="slot">04</div><div class="slot">05</div><div class="slot">06</div><div class="slot on">07</div><div class="slot">08</div></div>
+<div class="actions"><button class="btn">Salvar no pedal</button><button class="alt btn">Importar</button></div>
+<nav class="bar">
+<div class="item on"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="3"/><circle class="f" cx="9" cy="7.5" r="1.4"/><circle class="f" cx="15" cy="7.5" r="1.4"/><circle cx="12" cy="15.5" r="2.6"/></svg>Pedal</div>
+<div class="item"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>Presets</div>
+<div class="item"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>Biblioteca</div>
+<div class="item"><svg viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/><circle class="f" cx="15" cy="7" r="2.2"/><circle class="f" cx="9" cy="12" r="2.2"/><circle class="f" cx="16" cy="17" r="2.2"/></svg>Ajustes</div>
+</nav>
+</div><p class="note">Celular com a barra flutuante, fiel ao implementado: pílula de vidro fosco vinho solta das bordas laterais e de baixo, com sombra e borda âmbar discreta, ícone e nome em cada aba e a ativa em âmbar com texto escuro. O conteúdo ganha respiro embaixo para o fim da rolagem passar da barra em todas as abas. No tablet nada muda, continua o trilho lateral.</p></div>
