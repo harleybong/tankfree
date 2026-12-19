@@ -182,9 +182,38 @@ entrou na v0.2.0, com validação de todos os presets no núcleo
 antes de qualquer gravação.
 
 Fora da lista, nunca montados: apagar 0x21, tipo 6, bloco
-global, preset atual inteiro de uma vez, bypass, loopback,
-modelos de amp e cab, firmware, reparo e restauração de
+global, preset atual inteiro de uma vez, modelos de amp e cab
+como arquivo, firmware, reparo e restauração de fábrica.
+
+## Bypass, loopback, nomes e .tkg, v1.0.0
+
+Bypass geral e loopback entraram na lista fechada com as
+evidências da fonte aberta em pedal real firmware 96, duas
+sessões cada: bypass é um byte 01 em 0xE1000000 mais o slot
+carregado, conferido com slot global ff e buffer zerado, e
+sair é selecionar o preset de novo. Loopback é o byte de
+estado em 0xD0000000 tipo 4, 01 ligado e 00 desligado, relido
+para conferir, sem commit, e o estado se mantém desligando e
+ligando o pedal. Quadros batendo com os trechos citados na
+fonte estão nos testes do núcleo.
+
+Nomes dos 9 amps e 8 cabs vêm do manual que acompanha o pedal
+de firmware 96, documentados na fonte aberta com confiança
+documentada, não conferidos ouvindo posição por posição.
+Por isso a tela mostra número e nome juntos e avisa que a
+conferência no pedal está pendente. Tipos de Mod, Delay e
+Reverb seguem as zonas já observadas. Um slot de cab com IR
+importado mantém o número, mas pode não ser mais o nome de
 fábrica.
+
+Arquivo .tkg de um preset só são os 21 bytes crus do registro,
+sem invólucro, como nos arquivos compartilhados do app
+original. Importar valida no núcleo antes de guardar na
+biblioteca, exportar valida antes de escrever o arquivo.
+Trocar dois presets de lugar e copiar entre slots usam o
+caminho já provado dos 36, backup antes, um por vez com
+leitura de volta, commit e conferência final, como o app
+original faz ao trocar, lendo e regravando os slots.
 
 ## Trava no código
 

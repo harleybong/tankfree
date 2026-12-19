@@ -178,6 +178,43 @@ impl Preset {
     }
 }
 
+/// Nomes dos amps por posição, manual que acompanha o pedal de
+/// firmware 96, como documentado na fonte aberta. Confiança
+/// documentada, não conferida ouvindo posição por posição no
+/// pedal, por isso a tela mostra número e nome juntos.
+pub fn amp_name(raw: u8) -> Option<&'static str> {
+    Some(match raw {
+        0 => "UWE-Twins 335",
+        1 => "Archetype_C_W",
+        2 => "TH-Mars VM410",
+        3 => "Friedman 100",
+        4 => "Brit Plex 50",
+        5 => "Mars FD Hundred",
+        6 => "Pea V 534",
+        7 => "Diesel_Hagan_6",
+        8 => "EVH 5150 III 100S EL34",
+        _ => return None,
+    })
+}
+
+/// Nomes dos cabs de fábrica por slot, mesmo manual do firmware
+/// 96. Slot 0 é cab desligado. Um slot com IR importado mantém
+/// o número, mas não necessariamente este nome.
+pub fn cab_name(raw: u8) -> Option<&'static str> {
+    Some(match raw {
+        0 => "desligado",
+        1 => "VHT Deliverance 4x12",
+        2 => "Sperimental 4x12",
+        3 => "Electrovoice 2x10",
+        4 => "Mesa Boogie 4x12",
+        5 => "Fender Champ 1x8",
+        6 => "Fender Pr Junior 1x10",
+        7 => "Marshall 1960V30 4x12",
+        8 => "Diezel V30 4x12",
+        _ => return None,
+    })
+}
+
 /// Rótulo de um byte com três zonas de tipo (mod, delay e reverb).
 /// A divisão em blocos de 44 com posições 1 a 40 e zona morta no
 /// fim de cada bloco foi observada nas fontes abertas; os nomes
@@ -318,6 +355,25 @@ pub fn frame_write_commit() -> Vec<u8> {
 pub fn frame_write_select(slot: u32) -> Result<Vec<u8>, String> {
     let slot = check_slot(slot)?;
     Ok(frame_write(0xE000_0000 + slot as u32, &[1]))
+}
+
+/// Bypass geral do preset carregado: um byte 01 em
+/// 0xE1000000 mais o slot carregado. Confirmado em duas sessões
+/// de pedal real firmware 96 na fonte aberta, com o buffer
+/// lendo zeros e o slot global em ff depois. Sair do bypass é
+/// selecionar o preset de novo, o quadro já provado de seleção.
+pub fn frame_write_bypass(slot: u32) -> Result<Vec<u8>, String> {
+    let slot = check_slot(slot)?;
+    Ok(frame_write(0xE100_0000 + slot as u32, &[1]))
+}
+
+/// Loopback da gravação USB e Bluetooth: um byte em
+/// 0xD0000000, 01 ligado e 00 desligado, mesmo endereço do byte
+/// de estado lido na conexão. Confirmado nos dois sentidos em
+/// pedal real firmware 96 na fonte aberta, sem commit, e o
+/// estado se mantém desligando e ligando o pedal.
+pub fn frame_write_loopback(on: bool) -> Vec<u8> {
+    frame_write(0xD000_0000, &[if on { 1 } else { 0 }])
 }
 
 /// A resposta de uma escrita só é sucesso se for o ACK exato.
@@ -462,6 +518,23 @@ pub fn export_json(nome: &str, preset: &Preset) -> Result<String, String> {
     serde_json::to_string_pretty(&f).map_err(|e| e.to_string())
 }
 
+/// Arquivo .tkg de um preset só: os 21 bytes crus do registro,
+/// sem invólucro, como nos arquivos compartilhados do app
+/// original. Validado pelo mesmo modelo de preset.
+pub fn export_tkg(preset: &Preset) -> Vec<u8> {
+    preset.to_bytes().to_vec()
+}
+
+pub fn import_tkg(bytes: &[u8]) -> Result<Preset, String> {
+    if bytes.len() != PRESET_LEN {
+        return Err(format!(
+            "arquivo .tkg precisa de {PRESET_LEN} bytes, vieram {}",
+            bytes.len()
+        ));
+    }
+    Preset::from_bytes(bytes)
+}
+
 pub fn import_json(text: &str) -> Result<(String, Preset), String> {
     let f: PresetFile = serde_json::from_str(text)
         .map_err(|_| "arquivo não é um preset do TankFree".to_string())?;
@@ -504,6 +577,8 @@ fn preset_json(p: &Preset) -> Value {
         "delay_mix": p.delay_mix, "delay_time": p.delay_time,
         "reverb_decay": p.reverb_decay, "reverb_mix": p.reverb_mix,
         "ir_cab": p.ir_cab, "led": p.led.to_vec(),
+        "amp_label": amp_name(p.amp_type),
+        "cab_label": cab_name(p.ir_cab),
         "mod_label": typed_label("mod_fx", p.mod_fx),
         "delay_label": typed_label("delay_mix", p.delay_mix),
         "reverb_label": typed_label("reverb_decay", p.reverb_decay),
@@ -577,6 +652,18 @@ pub fn command(input: &str) -> String {
                 let slot = v.get("slot").and_then(|s| s.as_u64()).unwrap_or(99) as u32;
                 let bytes = bytes_arg(&v, "bytes")?;
                 Ok(json!({"ok": true, "hex": to_hex(&frame_write_stored_slot(slot, &bytes)?)}))
+            }
+            "frame_write_bypass" => {
+                let slot = v.get("slot").and_then(|s| s.as_u64()).unwrap_or(99) as u32;
+                Ok(json!({"ok": true, "hex": to_hex(&frame_write_bypass(slot)?)}))
+            }
+            "frame_write_loopback" => {
+                let on = v.get("on").and_then(|o| o.as_bool()).unwrap_or(false);
+                Ok(json!({"ok": true, "hex": to_hex(&frame_write_loopback(on))}))
+            }
+            "validate_tkg" => {
+                let p = import_tkg(&bytes_arg(&v, "hex")?)?;
+                Ok(json!({"ok": true, "preset": preset_json(&p)}))
             }
             "frame_write_commit" => Ok(json!({"ok": true, "hex": to_hex(&frame_write_commit())})),
             "frame_write_select" => {
@@ -829,6 +916,49 @@ mod tests {
         assert!(out.contains("\"ok\":true"), "{out}");
         let out = command(r#"{"cmd":"frame_write_select","slot":36}"#);
         assert!(out.contains("\"ok\":false"), "{out}");
+    }
+
+    #[test]
+    fn quadros_de_bypass_e_loopback_batem_com_a_fonte() {
+        // Bypass do preset 1B, índice 1, trecho citado na fonte.
+        assert_eq!(
+            to_hex(&frame_write_bypass(1).unwrap()),
+            "00592209000004010000e10100000117"
+        );
+        assert!(frame_write_bypass(36).is_err());
+        // Loopback desligado e ligado, trechos citados na fonte.
+        assert_eq!(
+            to_hex(&frame_write_loopback(false)),
+            "00592209000004000000d0010000002a"
+        );
+        assert_eq!(
+            to_hex(&frame_write_loopback(true)),
+            "00592209000004000000d00100000129"
+        );
+    }
+
+    #[test]
+    fn nomes_de_amp_e_cab_do_manual_fw96() {
+        assert_eq!(amp_name(0), Some("UWE-Twins 335"));
+        assert_eq!(amp_name(3), Some("Friedman 100"));
+        assert_eq!(amp_name(8), Some("EVH 5150 III 100S EL34"));
+        assert_eq!(amp_name(9), None);
+        assert_eq!(cab_name(0), Some("desligado"));
+        assert_eq!(cab_name(4), Some("Mesa Boogie 4x12"));
+        assert_eq!(cab_name(8), Some("Diezel V30 4x12"));
+        assert_eq!(cab_name(9), None);
+    }
+
+    #[test]
+    fn arquivo_tkg_de_um_preset() {
+        let p = Preset::demo();
+        let bytes = export_tkg(&p);
+        assert_eq!(bytes.len(), 21);
+        assert_eq!(import_tkg(&bytes).unwrap(), p);
+        assert!(import_tkg(&bytes[..20]).is_err());
+        let mut bad = bytes.clone();
+        bad[5] = 9;
+        assert!(import_tkg(&bad).is_err());
     }
 
     #[test]

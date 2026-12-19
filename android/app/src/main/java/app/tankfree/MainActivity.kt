@@ -4,8 +4,12 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
@@ -30,6 +34,7 @@ import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
@@ -119,7 +124,15 @@ class MainActivity : Activity() {
     private var identity = ""
     private var bleState = "Desconectado"
     private var lastReadAt = 0L
-    private val diagnostic = StringBuilder()
+    private var lastWriteAt = 0L
+
+    // Diagnóstico compacto, igual ao padrão dos outros apps:
+    // linhas curtas guardadas só neste aparelho, no máximo as
+    // últimas 200, detalhe recolhível nos Ajustes e botão de
+    // limpar que apaga da tela e do aparelho. Nada disso ocupa
+    // a tela Pedal.
+    private val diagnosticLines = mutableListOf<String>()
+    private var diagnosticOpen = false
 
     // Reconexão no último pedal: nome e endereço guardados só
     // neste aparelho, opção ligada por padrão nos Ajustes.
@@ -130,6 +143,12 @@ class MainActivity : Activity() {
     private var permissionNeeded = false
     private var readingPedal = false
     private var writingPedal = false
+    private var bypassOn = false
+    private var loopbackOn: Boolean? = null
+
+    // Nomes locais dos presets, bônus nosso guardado só neste
+    // aparelho, por slot. O pedal não guarda nome nenhum.
+    private val localNames = mutableMapOf<Int, String>()
     private var dropRetryUsed = false
     private var destroying = false
 
@@ -141,6 +160,7 @@ class MainActivity : Activity() {
     private val reqBlePerms = 43
     private var pendingExportText: String? = null
     private var pendingExportBytes: ByteArray? = null
+    private var pendingExportIsBank = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -149,10 +169,13 @@ class MainActivity : Activity() {
         autoReconnect = prefs.getBoolean("reconectar_automatico", true)
         lastPedalName = prefs.getString("ultimo_pedal_nome", "") ?: ""
         lastPedalAddress = prefs.getString("ultimo_pedal_endereco", "") ?: ""
+        lastWriteAt = prefs.getLong("ultima_gravacao", 0L)
+        loadDiagnostic()
+        loadLocalNames()
         ble = BleClient(
             this,
             onLog = { msg ->
-                diagnostic.append(msg).append('\n')
+                addDiagnostic(msg)
                 if (tab == "Ajustes") render()
             },
             onState = { msg ->
@@ -937,6 +960,49 @@ class MainActivity : Activity() {
         val switchIndex: Int?,
     )
 
+    // Nomes do manual que acompanha o pedal de firmware 96,
+    // documentados na fonte aberta. Número e nome juntos na
+    // tela, porque a conferência ouvindo posição por posição
+    // no pedal ainda está pendente.
+    private val ampNames = listOf(
+        "UWE-Twins 335", "Archetype_C_W", "TH-Mars VM410",
+        "Friedman 100", "Brit Plex 50", "Mars FD Hundred",
+        "Pea V 534", "Diesel_Hagan_6", "EVH 5150 III 100S EL34",
+    )
+    private val cabNames = listOf(
+        "desligado", "VHT Deliverance 4x12", "Sperimental 4x12",
+        "Electrovoice 2x10", "Mesa Boogie 4x12",
+        "Fender Champ 1x8", "Fender Pr Junior 1x10",
+        "Marshall 1960V30 4x12", "Diezel V30 4x12",
+    )
+
+    private fun loadLocalNames() {
+        val raw = getSharedPreferences("tankfree", MODE_PRIVATE)
+            .getString("nomes_locais", null) ?: return
+        try {
+            val obj = JSONObject(raw)
+            for (key in obj.keys()) {
+                val slot = key.toIntOrNull() ?: continue
+                val nome = obj.optString(key, "").trim()
+                if (slot in 0..35 && nome.isNotBlank()) {
+                    localNames[slot] = nome
+                }
+            }
+        } catch (_: Exception) {
+            localNames.clear()
+        }
+    }
+
+    private fun saveLocalNames() {
+        val obj = JSONObject()
+        localNames.forEach { (slot, nome) -> obj.put(slot.toString(), nome) }
+        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+            .putString("nomes_locais", obj.toString()).apply()
+    }
+
+    private fun displayPresetName(slot: Int): String =
+        localNames[slot] ?: "Preset %s do pedal".format(slotLabel(slot))
+
     private fun blocks(): List<Block> {
         val b = presetBytes
         fun typed(field: String, raw: Int): String {
@@ -969,12 +1035,16 @@ class MainActivity : Activity() {
             ),
             Block(
                 "AMP",
-                if (demo && b[5] == 2) "clean 03" else "tipo %02d".format(b[5] + 1),
+                "%d %s".format(b[5] + 1, ampNames.getOrElse(b[5]) { "amp" }),
                 b[5] / 8f, 5, 8, 0,
             ),
             Block(
                 "CAB IR",
-                if (b[17] == 0) "desligado" else "slot %02d".format(b[17]),
+                if (b[17] == 0) {
+                    "desligado"
+                } else {
+                    "%d %s".format(b[17], cabNames.getOrElse(b[17]) { "cab" })
+                },
                 b[17] / 8f, 17, 8, null,
             ),
             Block("MOD", typed("mod", b[11]), b[11] / 127f, 11, 127, 1),
@@ -1363,6 +1433,334 @@ class MainActivity : Activity() {
         return actions
     }
 
+
+    private fun paramRow(
+        label: String,
+        byteIndex: Int,
+        valueLabel: (Int) -> String = { it.toString() },
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+        }
+        row.addView(
+            text(label, 13f, paper, bold = true),
+            LinearLayout.LayoutParams(dp(118), ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        val value = text(valueLabel(presetBytes[byteIndex]), 13f, redSoft, bold = true)
+            .apply { gravity = Gravity.END }
+        val bar = SeekBar(this).apply {
+            max = 127
+            progress = presetBytes[byteIndex]
+            progressTintList = ColorStateList.valueOf(red)
+            thumbTintList = ColorStateList.valueOf(red)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(
+                    seekBar: SeekBar?,
+                    progress: Int,
+                    fromUser: Boolean,
+                ) {
+                    if (!fromUser) return
+                    presetBytes[byteIndex] = progress
+                    value.text = valueLabel(progress)
+                }
+
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    sendLive(switchIndex = null)
+                    render()
+                }
+            })
+        }
+        row.addView(
+            bar,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        row.addView(
+            value,
+            LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        return row
+    }
+
+    private fun chooseAmpCab() {
+        val amps = ampNames.mapIndexed { i, nome -> "Amp ${i + 1}: $nome" }
+        AlertDialog.Builder(this)
+            .setTitle("Modelo do amp")
+            .setItems(amps.toTypedArray()) { _, which ->
+                presetBytes[5] = which
+                presetBytes[0] = 1
+                sendLive(switchIndex = null)
+                render()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun chooseCab() {
+        val cabs = cabNames.mapIndexed { i, nome ->
+            if (i == 0) "Cab desligado" else "Cab $i: $nome"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Cab IR")
+            .setItems(cabs.toTypedArray()) { _, which ->
+                presetBytes[17] = which
+                sendLive(switchIndex = null)
+                render()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun ledRow(): View {
+        val colors = listOf(
+            "Vermelho" to intArrayOf(255, 0, 0),
+            "Verde" to intArrayOf(0, 255, 0),
+            "Azul" to intArrayOf(0, 80, 255),
+            "Âmbar" to intArrayOf(255, 160, 0),
+            "Rosa" to intArrayOf(255, 0, 160),
+            "Ciano" to intArrayOf(0, 220, 255),
+            "Branco" to intArrayOf(255, 255, 255),
+            "Roxo" to intArrayOf(150, 0, 255),
+        )
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        column.addView(
+            text(
+                "Cor do LED do preset",
+                13f,
+                paper,
+                bold = true,
+            ).apply { setPadding(dp(4), dp(8), dp(4), dp(4)) },
+        )
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        for ((nome, rgb) in colors) {
+            val selected = presetBytes[18] == rgb[0] &&
+                presetBytes[19] == rgb[1] && presetBytes[20] == rgb[2]
+            val swatch = text(if (selected) "●" else "○", 20f, Color.rgb(rgb[0], rgb[1], rgb[2]))
+                .apply {
+                    gravity = Gravity.CENTER
+                    background = rounded(
+                        blockBg,
+                        12,
+                        if (selected) red else altStroke,
+                    )
+                    setPadding(0, dp(6), 0, dp(6))
+                    contentDescription = "LED $nome"
+                    setOnClickListener {
+                        presetBytes[18] = rgb[0]
+                        presetBytes[19] = rgb[1]
+                        presetBytes[20] = rgb[2]
+                        if (source == Source.PEDAL && ble.ready) {
+                            ble.writeLed(bytesToByteArray(presetBytes)) { result ->
+                                result.onFailure { e ->
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Não consegui mudar o LED: ${e.message}",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                            }
+                        }
+                        render()
+                    }
+                }
+            row.addView(
+                swatch,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { setMargins(dp(3), 0, dp(3), 0) },
+            )
+        }
+        column.addView(row)
+        return column
+    }
+
+    private fun pedalSwitchesRow(): View? {
+        if (source != Source.PEDAL || identity.isBlank()) return null
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        row.addView(
+            smallButton(
+                if (bypassOn) "Bypass: ligado" else "Bypass: desligado",
+            ) { toggleBypass() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { setMargins(dp(4), dp(6), dp(4), 0) },
+        )
+        row.addView(
+            smallButton(
+                when (loopbackOn) {
+                    true -> "Loopback: ligado"
+                    false -> "Loopback: desligado"
+                    null -> "Loopback: não lido"
+                },
+            ) { toggleLoopback() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { setMargins(dp(4), dp(6), dp(4), 0) },
+        )
+        return row
+    }
+
+    private fun toggleBypass() {
+        if (!ble.ready || writingPedal || readingPedal) return
+        if (!bypassOn && dirty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Ligar o bypass?")
+                .setMessage(
+                    "O preset tem alterações ainda não gravadas. " +
+                        "Ligar o bypass descarta essas alterações " +
+                        "no pedal. Salve antes se quiser manter.",
+                )
+                .setPositiveButton("Descartar e ligar") { _, _ ->
+                    doToggleBypass(true)
+                }
+                .setNegativeButton("Voltar", null)
+                .show()
+            return
+        }
+        doToggleBypass(!bypassOn)
+    }
+
+    private fun doToggleBypass(on: Boolean) {
+        writingPedal = true
+        bleState = if (on) "Ligando o bypass" else "Saindo do bypass"
+        render()
+        ble.setBypass(slotIndex, on) { result ->
+            writingPedal = false
+            result.onSuccess { write ->
+                bypassOn = on
+                bleState = "Pedal conectado"
+                if (!on) {
+                    presetBytes = byteArrayToInts(write.currentPreset)
+                    originalBytes = presetBytes.copyOf()
+                    presetName = displayPresetName(slotIndex)
+                    saveLastRead()
+                }
+                Toast.makeText(
+                    this,
+                    if (on) {
+                        "Bypass ligado. Som limpo, sem efeitos."
+                    } else {
+                        "Bypass desligado, preset ${slotLabel(slotIndex)} de volta."
+                    },
+                    Toast.LENGTH_SHORT,
+                ).show()
+                render()
+            }.onFailure { e ->
+                bleState = "Pedal conectado"
+                AlertDialog.Builder(this)
+                    .setTitle("O bypass não fechou")
+                    .setMessage(
+                        "${e.message}\n\nO diagnóstico em Ajustes " +
+                            "mostra até onde foi.",
+                    )
+                    .setPositiveButton("Entendi", null)
+                    .show()
+                render()
+            }
+        }
+    }
+
+    private fun toggleLoopback() {
+        if (!ble.ready || writingPedal || readingPedal) return
+        val next = loopbackOn != true
+        writingPedal = true
+        render()
+        ble.setLoopback(next) { result ->
+            writingPedal = false
+            result.onSuccess { now ->
+                loopbackOn = now
+                Toast.makeText(
+                    this,
+                    if (now) {
+                        "Loopback ligado: o áudio do celular ou do " +
+                            "computador entra na gravação."
+                    } else {
+                        "Loopback desligado: a gravação leva só a guitarra."
+                    },
+                    Toast.LENGTH_LONG,
+                ).show()
+                render()
+            }.onFailure { e ->
+                Toast.makeText(
+                    this,
+                    "Não consegui mudar o loopback: ${e.message}",
+                    Toast.LENGTH_LONG,
+                ).show()
+                render()
+            }
+        }
+    }
+
+    /** Parâmetros completos do preset, edição ao vivo e gravação pelo caminho já provado. */
+    private fun parametersSection(): View {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(blockBg, 20, cardLine)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        column.addView(
+            text("Parâmetros", 16f, paper, bold = true)
+                .apply { setPadding(dp(4), 0, dp(4), dp(6)) },
+        )
+        val chooseRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        chooseRow.addView(
+            smallButton(
+                "Amp ${presetBytes[5] + 1}: " +
+                    ampNames.getOrElse(presetBytes[5]) { "" },
+            ) { chooseAmpCab() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { setMargins(dp(4), 0, dp(4), dp(6)) },
+        )
+        chooseRow.addView(
+            smallButton(
+                if (presetBytes[17] == 0) {
+                    "Cab: desligado"
+                } else {
+                    "Cab ${presetBytes[17]}: " +
+                        cabNames.getOrElse(presetBytes[17]) { "" }
+                },
+            ) { chooseCab() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { setMargins(dp(4), 0, dp(4), dp(6)) },
+        )
+        column.addView(chooseRow)
+        column.addView(paramRow("Ganho", 6))
+        column.addView(paramRow("Agudo", 7))
+        column.addView(paramRow("Médio", 8))
+        column.addView(paramRow("Grave", 9))
+        column.addView(paramRow("Volume", 10))
+        column.addView(paramRow("Velocidade do Mod", 12))
+        column.addView(
+            paramRow("Mix do Delay", 13) { raw ->
+                val names = listOf("analog", "tape", "dual")
+                val zone = minOf(raw / 44, 2)
+                "${names[zone]} ${raw % 44 + 1}"
+            },
+        )
+        column.addView(paramRow("Mix do Reverb", 16))
+        column.addView(ledRow())
+        pedalSwitchesRow()?.let { column.addView(it) }
+        column.addView(
+            text(
+                "Nomes de amp e cab do manual do firmware 96, " +
+                    "conferência ouvindo no pedal pendente. " +
+                    "Arraste e solte para ouvir na hora, salvar " +
+                    "grava no slot com backup antes.",
+                11f,
+                muted,
+            ).apply { setPadding(dp(4), dp(8), dp(4), 0) },
+        )
+        return column
+    }
+
     private fun chainHint(): View = text(
         "Arraste um bloco para ajustar. Toque para ligar ou desligar Amp, Mod, Delay e Reverb.",
         if (wide()) 14f else 12f,
@@ -1409,7 +1807,16 @@ class MainActivity : Activity() {
                     ).apply { setMargins(dp(4), dp(10), dp(4), 0) },
                 )
             }
-            if (source != Source.MEMORIA) left.addView(chainHint())
+            if (source != Source.MEMORIA) {
+                left.addView(chainHint())
+                left.addView(
+                    parametersSection(),
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { setMargins(dp(4), dp(12), dp(4), 0) },
+                )
+            }
             val right = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
             }
@@ -1497,6 +1904,15 @@ class MainActivity : Activity() {
                 ).apply { setMargins(0, dp(10), 0, 0) },
             )
         }
+        if (source != Source.MEMORIA) {
+            column.addView(
+                parametersSection(),
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(dp(4), dp(12), dp(4), 0) },
+            )
+        }
         column.addView(
             if (source == Source.MEMORIA) {
                 memoryActions(vertical = false)
@@ -1569,10 +1985,11 @@ class MainActivity : Activity() {
         ble.selectPreset(i) { result ->
             writingPedal = false
             result.onSuccess { write ->
+                bypassOn = false
                 slotIndex = i
                 presetBytes = byteArrayToInts(write.currentPreset)
                 originalBytes = presetBytes.copyOf()
-                presetName = "Preset %s do pedal".format(slotLabel(i))
+                presetName = displayPresetName(i)
                 source = Source.PEDAL
                 bleState = "Pedal conectado"
                 saveLastRead()
@@ -1682,7 +2099,7 @@ class MainActivity : Activity() {
             // A cópia da biblioteca já está guardada e é a que a
             // restauração usa. O arquivo interno é reforço.
         }
-        diagnostic.append("Backup dos 36 guardado: ${item.getString("nome")}.\n")
+        addDiagnostic("Backup dos 36 guardado na biblioteca.")
         return true
     }
 
@@ -1791,9 +2208,10 @@ class MainActivity : Activity() {
                 slotIndex = slot
                 presetBytes = byteArrayToInts(write.currentPreset)
                 originalBytes = presetBytes.copyOf()
-                presetName = "Preset %s do pedal".format(slotLabel(slot))
+                presetName = displayPresetName(slot)
                 source = Source.PEDAL
                 bleState = "Pedal conectado"
+                markWrite()
                 saveLastRead()
                 AlertDialog.Builder(this)
                     .setTitle("Gravado em ${slotLabel(slot)}")
@@ -1868,9 +2286,10 @@ class MainActivity : Activity() {
                         } ?: presets
                         presetBytes = byteArrayToInts(write.currentPreset)
                         originalBytes = presetBytes.copyOf()
-                        presetName = "Preset %s do pedal".format(slotLabel(slotIndex))
+                        presetName = displayPresetName(slotIndex)
                         source = Source.PEDAL
                         bleState = "Pedal conectado"
+                        markWrite()
                         saveLastRead()
                         AlertDialog.Builder(this)
                             .setTitle("36 presets restaurados")
@@ -1921,8 +2340,10 @@ class MainActivity : Activity() {
             text(
                 when {
                     bankPresets != null && bankPresets!!.all { it != null } ->
-                        "Os 36 presets lidos do pedal. Toque num preset " +
-                            "para trocar nele de verdade."
+                        "Os 36 presets lidos do pedal. Toque para " +
+                            "trocar nele de verdade. Segure um preset " +
+                            "para trocar de lugar, copiar, renomear " +
+                            "neste aparelho ou exportar .tkg."
                     bankPresets != null ->
                         "Leitura parcial: ${bankPresets!!.count { it != null }} de 36 " +
                             "presets lidos do pedal. Os apagados não responderam. " +
@@ -1947,8 +2368,10 @@ class MainActivity : Activity() {
             val on = i == slotIndex && (bankPresets != null || demo)
             val bankLetter = 'A' + (i % 4)
             val missing = bankPresets != null && bankPresets!![i] == null
+            val localName = localNames[i]
             val slot = text(
-                "%d%s".format(i / 4 + 1, bankLetter),
+                "%d%s".format(i / 4 + 1, bankLetter) +
+                    if (localName != null) "\n$localName" else "",
                 if (wide()) 17f else 14f,
                 if (on) Color.WHITE else if (missing) muted else paper,
                 bold = true,
@@ -1957,6 +2380,14 @@ class MainActivity : Activity() {
                 background = rounded(if (on) red else blockBg, 14, if (on) null else altStroke)
                 setPadding(0, if (wide()) dp(18) else dp(12), 0, if (wide()) dp(18) else dp(12))
                 alpha = if (missing) 0.45f else 1f
+                setOnLongClickListener {
+                    if (!missing && bankPresets != null) {
+                        presetOptions(i)
+                        true
+                    } else {
+                        false
+                    }
+                }
                 setOnClickListener {
                     if (missing) {
                         Toast.makeText(
@@ -2003,6 +2434,209 @@ class MainActivity : Activity() {
                 muted,
             ).apply { setPadding(dp(4), dp(4), dp(4), 0) },
         )
+    }
+
+
+    private fun presetOptions(i: Int) {
+        val nome = localNames[i]
+        AlertDialog.Builder(this)
+            .setTitle(
+                "Preset ${slotLabel(i)}" +
+                    if (nome != null) ": $nome" else "",
+            )
+            .setItems(
+                arrayOf(
+                    "Trocar de lugar com outro preset",
+                    "Copiar para outro preset",
+                    "Renomear neste aparelho",
+                    "Exportar este preset (.tkg)",
+                ),
+            ) { _, which ->
+                when (which) {
+                    0 -> chooseSlotDialog(
+                        "Trocar ${slotLabel(i)} com qual preset?",
+                    ) { other ->
+                        if (other != i) swapOrCopy(i, other, swap = true)
+                    }
+                    1 -> chooseSlotDialog(
+                        "Copiar ${slotLabel(i)} para qual preset?",
+                    ) { other ->
+                        if (other != i) swapOrCopy(i, other, swap = false)
+                    }
+                    2 -> renameLocal(i)
+                    3 -> {
+                        val bytes = fullBank()?.get(i)
+                        if (bytes == null) {
+                            Toast.makeText(
+                                this,
+                                "Leia os 36 presets antes de exportar.",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        } else {
+                            exportTkg(
+                                localNames[i]
+                                    ?: "preset-${slotLabel(i)}",
+                                bytes,
+                            )
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun renameLocal(i: Int) {
+        val input = EditText(this).apply {
+            setText(localNames[i] ?: "")
+            hint = "Nome só neste aparelho"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Renomear o preset ${slotLabel(i)}")
+            .setMessage(
+                "O nome fica guardado só neste aparelho, o pedal " +
+                    "não guarda nome. Deixe vazio para apagar.",
+            )
+            .setView(input)
+            .setPositiveButton("Guardar") { _, _ ->
+                val nome = input.text.toString().trim()
+                if (nome.isBlank()) {
+                    localNames.remove(i)
+                } else {
+                    localNames[i] = nome
+                }
+                saveLocalNames()
+                if (i == slotIndex && source == Source.PEDAL) {
+                    presetName = displayPresetName(i)
+                }
+                render()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    /**
+     * Trocar dois presets de lugar ou copiar um para outro
+     * slot, pelo caminho seguro dos 36: backup antes, gravar
+     * um por vez com leitura de volta, commit e conferência
+     * final. Os nomes locais acompanham o preset.
+     */
+    private fun swapOrCopy(from: Int, to: Int, swap: Boolean) {
+        if (!canWriteNow()) return
+        val bank = fullBank() ?: return
+        val title = if (swap) {
+            "Trocar ${slotLabel(from)} com ${slotLabel(to)}?"
+        } else {
+            "Copiar ${slotLabel(from)} para ${slotLabel(to)}?"
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(
+                if (swap) {
+                    "Os dois presets trocam de lugar no pedal. " +
+                        "Antes, um backup dos 36 de agora fica " +
+                        "guardado na biblioteca, com data."
+                } else {
+                    "Isso substitui o preset ${slotLabel(to)} " +
+                        "pelo ${slotLabel(from)}. Antes, um backup " +
+                        "dos 36 de agora fica guardado na " +
+                        "biblioteca, com data."
+                },
+            )
+            .setPositiveButton(if (swap) "Trocar" else "Copiar") { _, _ ->
+                if (!createBackup(
+                        if (swap) {
+                            "antes de trocar ${slotLabel(from)} " +
+                                "com ${slotLabel(to)}"
+                        } else {
+                            "antes de copiar ${slotLabel(from)} " +
+                                "para ${slotLabel(to)}"
+                        },
+                    )
+                ) {
+                    Toast.makeText(
+                        this,
+                        "Não consegui guardar o backup atual. " +
+                            "Nada foi gravado.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    return@setPositiveButton
+                }
+                val next = bank.map { it.copyOf() }.toMutableList()
+                if (swap) {
+                    val tmp = next[from]
+                    next[from] = next[to]
+                    next[to] = tmp
+                } else {
+                    next[to] = bank[from].copyOf()
+                }
+                writingPedal = true
+                bleState = "Gravando os 36 presets"
+                render()
+                ble.writeBank(
+                    next.map { bytesToByteArray(it) },
+                    bank.map { bytesToByteArray(it) },
+                    slotIndex,
+                ) { result ->
+                    writingPedal = false
+                    result.onSuccess { write ->
+                        bankPresets = write.storedPresets?.map {
+                            byteArrayToInts(it)
+                        } ?: next
+                        // Nomes locais acompanham o preset.
+                        val nameFrom = localNames[from]
+                        val nameTo = localNames[to]
+                        if (swap) {
+                            if (nameTo == null) {
+                                localNames.remove(from)
+                            } else {
+                                localNames[from] = nameTo
+                            }
+                            if (nameFrom == null) {
+                                localNames.remove(to)
+                            } else {
+                                localNames[to] = nameFrom
+                            }
+                        } else if (nameFrom != null) {
+                            localNames[to] = nameFrom
+                        }
+                        saveLocalNames()
+                        presetBytes = byteArrayToInts(write.currentPreset)
+                        originalBytes = presetBytes.copyOf()
+                        presetName = displayPresetName(slotIndex)
+                        source = Source.PEDAL
+                        bypassOn = false
+                        bleState = "Pedal conectado"
+                        markWrite()
+                        saveLastRead()
+                        Toast.makeText(
+                            this,
+                            if (swap) {
+                                "Presets ${slotLabel(from)} e " +
+                                    "${slotLabel(to)} trocaram de lugar."
+                            } else {
+                                "Preset ${slotLabel(from)} copiado " +
+                                    "para ${slotLabel(to)}."
+                            },
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        render()
+                    }.onFailure { e ->
+                        bleState = "Pedal conectado"
+                        AlertDialog.Builder(this)
+                            .setTitle("Não consegui gravar")
+                            .setMessage(
+                                "${e.message}\n\nO backup dos 36 de " +
+                                    "antes continua na biblioteca.",
+                            )
+                            .setPositiveButton("Entendi", null)
+                            .show()
+                        render()
+                    }
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun libraryItems(): JSONArray {
@@ -2063,7 +2697,24 @@ class MainActivity : Activity() {
                 )
             })
             row.addView(smallButton("Exportar") {
-                exportPreset(item.optString("nome", "Preset"), jsonBytes(item.getJSONArray("bytes")))
+                val nome = item.optString("nome", "Preset")
+                val bytes = jsonBytes(item.getJSONArray("bytes"))
+                AlertDialog.Builder(this)
+                    .setTitle("Exportar \"$nome\"")
+                    .setItems(
+                        arrayOf(
+                            "Arquivo .tkg, um preset, formato do app original",
+                            "Arquivo JSON do TankFree, com o nome junto",
+                        ),
+                    ) { _, which ->
+                        if (which == 0) {
+                            exportTkg(nome, bytes)
+                        } else {
+                            exportPreset(nome, bytes)
+                        }
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
             })
             val lp = GridLayout.LayoutParams().apply {
                 width = 0
@@ -2363,20 +3014,341 @@ class MainActivity : Activity() {
                 muted,
             ).apply { setPadding(dp(4), dp(4), dp(4), dp(10)) },
         )
-        if (diagnostic.isNotBlank()) {
-            column.addView(text("Diagnóstico", 16f, redSoft, bold = true))
+        diagnosticSection(column)
+    }
+
+
+    private fun markWrite() {
+        lastWriteAt = System.currentTimeMillis()
+        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+            .putLong("ultima_gravacao", lastWriteAt).apply()
+    }
+
+    private fun loadDiagnostic() {
+        val raw = getSharedPreferences("tankfree", MODE_PRIVATE)
+            .getString("diagnostico_linhas", null) ?: return
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                diagnosticLines.add(arr.getString(i))
+            }
+            while (diagnosticLines.size > 200) diagnosticLines.removeAt(0)
+        } catch (_: Exception) {
+            diagnosticLines.clear()
+        }
+    }
+
+    private fun saveDiagnostic() {
+        val arr = JSONArray()
+        diagnosticLines.forEach { arr.put(it) }
+        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+            .putString("diagnostico_linhas", arr.toString()).apply()
+    }
+
+    /**
+     * Linha curta de diagnóstico. Mensagem longa vira resumo,
+     * UUID vira o trecho curto, bytes crus nunca vão para a
+     * tela e pedidos repetidos dos 36 presets viram uma linha
+     * só de progresso.
+     */
+    private fun shortDiagnostic(msg: String): String? {
+        var line = msg.replace(Regex("\\s+"), " ").trim()
+        if (line.isBlank()) return null
+        // Pedido e envio são etapa interna, a resposta ou a
+        // confirmação já conta a história.
+        if (line.startsWith("Pedindo ") || line.startsWith("Enviando ")) {
+            return null
+        }
+        line = line.replace(
+            Regex(
+                "0000([0-9a-fA-F]{4})-0000-1000-8000-00805f9b34fb",
+            ),
+        ) { it.groupValues[1].lowercase() }
+        line = line.replace(
+            Regex(
+                "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-" +
+                    "[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+            ),
+            "uuid",
+        )
+        // Sequência longa de bytes crus vira resumo.
+        line = line.replace(Regex("\\b[0-9a-fA-F]{32,}\\b")) {
+            it.value.take(8) + "... (" + it.value.length / 2 + " bytes)"
+        }
+        val presetReply = Regex(
+            "Resposta de preset guardado (\\d+) de 36: .*",
+        ).matchEntire(line)
+        if (presetReply != null) {
+            return "Presets guardados lidos: " +
+                presetReply.groupValues[1] + " de 36."
+        }
+        val reply = Regex(
+            "Resposta de (.+): (\\d+) bytes em (\\d+) notificações\\.",
+        ).matchEntire(line)
+        if (reply != null) {
+            val what = reply.groupValues[1]
+                .replaceFirstChar { it.uppercase() }
+            return "$what: ${reply.groupValues[2]} bytes, " +
+                "${reply.groupValues[3]} notif."
+        }
+        val known = listOf(
+            "Procurando Tank-G v2 por Bluetooth" to
+                "Procurando o Tank-G v2.",
+            "Conectado. Pedindo MTU" to "Conectado, abrindo o canal.",
+            "Canal do pedal pronto" to "Canal do pedal pronto.",
+            "Imagem remontada dos 36" to "36 presets remontados.",
+            "Imagem inteira confere" to
+                "Conferência da imagem inteira bateu.",
+            "Leitura completa: 36" to
+                "Leitura completa: 36 presets conferidos.",
+        )
+        for ((prefix, short) in known) {
+            if (line.startsWith(prefix)) return short
+        }
+        if (line.startsWith("Serviço ")) {
+            // Lista de serviços e características em uma linha.
+            val parts = line.removePrefix("Serviço ")
+                .split(": ", limit = 2)
+            val chars = if (parts.size > 1) {
+                parts[1].trim().trimEnd('.')
+            } else {
+                ""
+            }
+            line = if (chars.isBlank()) {
+                "Serviço ${parts[0]}."
+            } else {
+                "Serviço ${parts[0]}: $chars."
+            }
+        }
+        if (line.length > 110) line = line.take(107).trimEnd() + "..."
+        return line
+    }
+
+    private fun addDiagnostic(msg: String) {
+        val line = shortDiagnostic(msg) ?: return
+        // Progresso dos 36 atualiza a mesma linha.
+        if (line.startsWith("Presets guardados lidos:") &&
+            diagnosticLines.lastOrNull()
+                ?.startsWith("Presets guardados lidos:") == true
+        ) {
+            diagnosticLines[diagnosticLines.lastIndex] = line
+        } else if (diagnosticLines.lastOrNull() != line) {
+            diagnosticLines.add(line)
+        } else {
+            return
+        }
+        while (diagnosticLines.size > 200) diagnosticLines.removeAt(0)
+        saveDiagnostic()
+    }
+
+    private fun diagnosticGroup(line: String): String = when {
+        line.contains("Backup", ignoreCase = true) -> "Backup"
+        line.contains("Grav", ignoreCase = true) ||
+            line.contains("confirmou", ignoreCase = true) ||
+            line.contains("Restaura", ignoreCase = true) ||
+            line.contains("Edição ao vivo", ignoreCase = true) ||
+            line.contains("Desfazer", ignoreCase = true) ||
+            line.contains("Troca de preset", ignoreCase = true) ->
+            "Gravação"
+        line.contains("preset", ignoreCase = true) ||
+            line.contains("Leitura", ignoreCase = true) ||
+            line.contains("bloco", ignoreCase = true) ||
+            line.contains("nome e versão", ignoreCase = true) ||
+            line.contains("byte de estado", ignoreCase = true) ||
+            line.contains("Cabeçalho", ignoreCase = true) ||
+            line.contains("Imagem", ignoreCase = true) ||
+            line.contains("36", ignoreCase = true) -> "Leitura"
+        else -> "Conexão"
+    }
+
+    private fun firmwareLabel(): String {
+        val name = identity.ifBlank { lastPedalName }
+        val found = Regex("_(\\d+)$").find(name.trim())
+        return found?.groupValues?.get(1) ?: "não lido ainda"
+    }
+
+    private fun whenLabel(at: Long): String {
+        if (at <= 0L) return "ainda não"
+        return SimpleDateFormat(
+            "dd/MM/yyyy 'às' HH:mm",
+            Locale("pt", "BR"),
+        ).format(Date(at))
+    }
+
+    private fun diagnosticSummary(): String {
+        val pedal = identity.ifBlank {
+            lastPedalName.ifBlank { "nenhum guardado" }
+        }
+        return "Estado: $bleState\n" +
+            "Pedal: $pedal\n" +
+            "Firmware: ${firmwareLabel()}\n" +
+            "Última leitura: ${whenLabel(lastReadAt)}\n" +
+            "Última gravação: ${whenLabel(lastWriteAt)}\n" +
+            "Linhas guardadas: ${diagnosticLines.size} de 200"
+    }
+
+    private fun diagnosticTextForCopy(): String {
+        val out = StringBuilder()
+        out.append("TankFree ${BuildConfig.VERSION_NAME}, diagnóstico\n")
+        out.append(diagnosticSummary()).append("\n")
+        var group = ""
+        for (line in diagnosticLines) {
+            val g = diagnosticGroup(line)
+            if (g != group) {
+                group = g
+                out.append("\n").append(g).append("\n")
+            }
+            // Bytes crus só aqui, e resumidos.
+            val safe = line.replace(Regex("\\b[0-9a-fA-F]{32,}\\b")) {
+                it.value.take(8) + "... (" + it.value.length / 2 +
+                    " bytes)"
+            }
+            out.append("- ").append(safe).append("\n")
+        }
+        return out.toString().trim()
+    }
+
+    private fun diagnosticSection(column: LinearLayout) {
+        column.addView(
+            text("Diagnóstico", 16f, redSoft, bold = true)
+                .apply { setPadding(0, dp(10), 0, 0) },
+        )
+        column.addView(
+            text(diagnosticSummary(), 13f, subText).apply {
+                background = rounded(blockBg, 16, cardLine)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(8), 0, dp(8)) },
+        )
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        row.addView(
+            smallButton("Copiar diagnóstico") {
+                val clipboard = getSystemService(
+                    Context.CLIPBOARD_SERVICE,
+                ) as ClipboardManager
+                clipboard.setPrimaryClip(
+                    ClipData.newPlainText(
+                        "TankFree diagnóstico",
+                        diagnosticTextForCopy(),
+                    ),
+                )
+                Toast.makeText(
+                    this,
+                    "Diagnóstico copiado.",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            },
+            LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f,
+            ).apply { setMargins(0, 0, dp(5), 0) },
+        )
+        row.addView(
+            smallButton("Limpar diagnóstico") {
+                if (diagnosticLines.isEmpty()) {
+                    Toast.makeText(
+                        this,
+                        "O diagnóstico já está vazio.",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    AlertDialog.Builder(this)
+                        .setTitle("Limpar o diagnóstico?")
+                        .setMessage(
+                            "Apaga as linhas guardadas neste " +
+                                "aparelho. Não mexe no pedal, " +
+                                "nos presets nem nos backups.",
+                        )
+                        .setPositiveButton("Limpar") { _, _ ->
+                            diagnosticLines.clear()
+                            diagnosticOpen = false
+                            getSharedPreferences(
+                                "tankfree",
+                                MODE_PRIVATE,
+                            ).edit()
+                                .remove("diagnostico_linhas")
+                                .commit()
+                            Toast.makeText(
+                                this,
+                                "Diagnóstico limpo.",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            render()
+                        }
+                        .setNegativeButton("Cancelar", null)
+                        .show()
+                }
+            },
+            LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f,
+            ).apply { setMargins(dp(5), 0, 0, 0) },
+        )
+        column.addView(row)
+        column.addView(
+            smallButton(
+                if (diagnosticOpen) {
+                    "Ocultar detalhe"
+                } else {
+                    "Ver detalhe (${diagnosticLines.size} linhas)"
+                },
+            ) {
+                diagnosticOpen = !diagnosticOpen
+                render()
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(8), 0, dp(14)) },
+        )
+        if (!diagnosticOpen) return
+        if (diagnosticLines.isEmpty()) {
             column.addView(
-                text(diagnostic.toString().trim(), 12f, subText)
-                    .apply {
-                        background = rounded(blockBg, 16, cardLine)
-                        setPadding(dp(14), dp(12), dp(14), dp(12))
+                text("Nenhuma linha guardada.", 13f, muted)
+                    .apply { setPadding(dp(4), 0, dp(4), dp(14)) },
+            )
+            return
+        }
+        val detail = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(blockBg, 16, cardLine)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        var group = ""
+        for (line in diagnosticLines) {
+            val g = diagnosticGroup(line)
+            if (g != group) {
+                group = g
+                detail.addView(
+                    text(g, 12f, redSoft, bold = true).apply {
+                        setPadding(
+                            0,
+                            if (detail.childCount == 0) 0 else dp(10),
+                            0,
+                            dp(4),
+                        )
                     },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { setMargins(0, dp(8), 0, dp(14)) },
+                )
+            }
+            detail.addView(
+                text(line, 12f, subText)
+                    .apply { setPadding(0, dp(2), 0, dp(2)) },
             )
         }
+        column.addView(
+            detail,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, 0, 0, dp(14)) },
+        )
     }
 
     private fun appearanceSection(column: LinearLayout) {
@@ -2587,18 +3559,35 @@ class MainActivity : Activity() {
                 identity = read.identity
                 ble.connectedAddress?.let { saveLastPedal(read.identity, it) }
                 source = Source.PEDAL
+                loopbackOn = read.loopback
                 val bank = if (read.global.size >= 3) read.global[1].toInt() and 0xFF else 0
                 val slot = if (read.global.size >= 3) read.global[2].toInt() and 0xFF else 0
+                // Bypass: slot global ff e buffer zerado. Mantém
+                // o último preset conhecido na tela, marcado
+                // pelo botão de bypass, sem fingir que é o som.
+                bypassOn = slot == 0xFF &&
+                    read.currentPreset.all { it.toInt() == 0 }
                 if (bank in 0..8 && slot in 0..3) slotIndex = bank * 4 + slot
-                presetBytes = IntArray(read.currentPreset.size) {
-                    read.currentPreset[it].toInt() and 0xFF
+                if (!bypassOn) {
+                    presetBytes = IntArray(read.currentPreset.size) {
+                        read.currentPreset[it].toInt() and 0xFF
+                    }
+                    originalBytes = presetBytes.copyOf()
+                } else if (originalBytes == null) {
+                    // Sem leitura anterior, mostra o guardado do
+                    // slot conhecido quando os 36 fecharem.
+                    val stored = read.storedPresets.getOrNull(slotIndex)
+                    if (stored != null) {
+                        presetBytes = byteArrayToInts(stored)
+                        originalBytes = presetBytes.copyOf()
+                    }
                 }
-                originalBytes = presetBytes.copyOf()
-                presetName = "Preset %s do pedal".format(slotLabel(slotIndex))
+                presetName = displayPresetName(slotIndex)
                 // Salva já o preset atual lido. Se os guardados
                 // fecharem parciais, ele continua como último
-                // preset lido, sem descartar o que já leu.
-                saveLastRead()
+                // preset lido, sem descartar o que já leu. Em
+                // bypass o buffer zerado não vira último lido.
+                if (!bypassOn) saveLastRead()
                 bankWarning = read.warning
                 bankPresets = read.storedPresets.map { piece ->
                     piece?.let { bytes ->
@@ -2645,8 +3634,8 @@ class MainActivity : Activity() {
                                 } +
                                 "Aviso: ${read.warning}. Nada foi " +
                                 "escrito no pedal. O diagnóstico em " +
-                                "Ajustes mostra bytes, notificações e " +
-                                "onde parou.",
+                                "Ajustes mostra o resumo e o detalhe " +
+                                "de onde parou.",
                         )
                         .setPositiveButton("Entendi", null)
                         .show()
@@ -2744,12 +3733,46 @@ class MainActivity : Activity() {
         }
         pendingExportBytes = bytes
         pendingExportText = null
+        pendingExportIsBank = true
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/octet-stream"
             putExtra(
                 Intent.EXTRA_TITLE,
                 nome.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".atkg",
+            )
+        }
+        try {
+            startActivityForResult(intent, reqExport)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Nenhum seletor de arquivos neste aparelho.", Toast.LENGTH_LONG)
+                .show()
+        }
+    }
+
+    /** Exportar um preset só em .tkg, os 21 bytes crus validados no núcleo. */
+    private fun exportTkg(nome: String, bytes: IntArray) {
+        val hex = bytes.joinToString("") { "%02x".format(it) }
+        val out = RustCore.command(
+            JSONObject().put("cmd", "validate_tkg").put("hex", hex),
+        )
+        if (!out.optBoolean("ok")) {
+            Toast.makeText(
+                this,
+                out.optString("error", "Preset inválido para .tkg."),
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        pendingExportBytes = bytesToByteArray(bytes)
+        pendingExportText = null
+        pendingExportIsBank = false
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/octet-stream"
+            putExtra(
+                Intent.EXTRA_TITLE,
+                nome.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".tkg",
             )
         }
         try {
@@ -2852,6 +3875,45 @@ class MainActivity : Activity() {
                         importBankFile(raw)
                         return
                     }
+                    if (raw.size == 21) {
+                        val hex = raw.joinToString("") {
+                            "%02x".format(it)
+                        }
+                        val checked = RustCore.command(
+                            JSONObject().put("cmd", "validate_tkg")
+                                .put("hex", hex),
+                        )
+                        if (!checked.optBoolean("ok")) {
+                            throw IllegalStateException(
+                                checked.optString(
+                                    "error",
+                                    "arquivo .tkg inválido",
+                                ),
+                            )
+                        }
+                        val bytes = jsonBytes(
+                            checked.getJSONObject("preset")
+                                .getJSONArray("bytes"),
+                        )
+                        val nome = "Preset importado (.tkg)"
+                        presetBytes = bytes
+                        originalBytes = bytes.copyOf()
+                        presetName = nome
+                        source = Source.BIBLIOTECA
+                        val items = libraryItems()
+                        items.put(
+                            JSONObject().put("nome", nome)
+                                .put("bytes", bytesJson(bytes)),
+                        )
+                        saveLibrary(items)
+                        Toast.makeText(
+                            this,
+                            "Preset .tkg importado e guardado na biblioteca.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        goTab("Pedal")
+                        return
+                    }
                     val text = String(raw, Charsets.UTF_8)
                     val out = RustCore.command(
                         JSONObject().put("cmd", "import_json").put("text", text),
@@ -2898,8 +3960,10 @@ class MainActivity : Activity() {
                     }
                     Toast.makeText(
                         this,
-                        if (bytes != null) {
+                        if (bytes != null && pendingExportIsBank) {
                             "Arquivo dos 36 presets exportado."
+                        } else if (bytes != null) {
+                            "Preset .tkg exportado."
                         } else {
                             "Preset exportado."
                         },

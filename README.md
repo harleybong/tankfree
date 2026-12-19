@@ -44,7 +44,21 @@ pedal e relê o preset atual. A biblioteca grava um preset
 guardado num slot do pedal pelo mesmo caminho, restaura um
 backup dos 36 e exporta e importa o arquivo .atkg de 36
 presets, o mesmo formato de compartilhar do app original.
-Firmware, reparo e restauração de fábrica ficam fora sempre.
+A gravação foi confirmada no pedal real. A tela do pedal tem
+os parâmetros completos, ganho, agudo, médio, grave, volume,
+velocidade do Mod, mix do Delay e mix do Reverb, com nomes de
+amp e cab do manual do firmware 96, cor do LED por preset,
+bypass geral e loopback pelo app. Na grade, segurar um preset
+troca de lugar, copia para outro slot, renomeia neste aparelho
+e exporta um preset só em .tkg, o arquivo de 21 bytes do app
+original, que também importa. Nomes locais ficam só neste
+aparelho, o pedal não guarda nome. O diagnóstico nos
+Ajustes é compacto: resumo curto com estado, pedal, firmware,
+última leitura e última gravação, detalhe recolhível com
+linhas curtas agrupadas por etapa, no máximo as últimas 200
+guardadas só neste aparelho, e botões para copiar e limpar,
+limpar apaga de verdade da tela e do aparelho. Firmware,
+reparo e restauração de fábrica ficam fora sempre.
 
 Sem conta, sem nuvem e sem rastreador. A rede só é usada na
 verificação de atualização pelo GitHub, que baixa o APK e abre o
@@ -87,7 +101,7 @@ APK sem Gradle, padrão usado neste ambiente:
 
 ```sh
 ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-  ./scripts/build-apk-manual.sh 0.2.0 5
+  ./scripts/build-apk-manual.sh 1.0.0 6
 ```
 
 A chave de assinatura fica fora do repositório, em `.tools/` no

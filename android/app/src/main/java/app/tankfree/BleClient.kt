@@ -70,6 +70,8 @@ class BleClient(
         val identity: String,
         val global: ByteArray,
         val currentPreset: ByteArray,
+        /** Byte de estado, o loopback, nulo se não respondeu. */
+        val loopback: Boolean? = null,
     )
 
     data class ReadResult(
@@ -82,6 +84,7 @@ class BleClient(
         val storedPresets: List<ByteArray?>,
         /** Aviso honesto quando a leitura fechou parcial. */
         val warning: String?,
+        val loopback: Boolean? = null,
     ) {
         val storedRead: Int get() = storedPresets.count { it != null }
     }
@@ -615,12 +618,16 @@ class BleClient(
         }
         val global = readBody(4, 0x2000_0000L, 4, "bloco global")
         val current = readBody(4, 0x1000_0000L, 21, "preset atual")
+        var loopback: Boolean? = null
         try {
-            readBody(4, 0xD000_0000L, 1, "byte de estado")
+            val status = readBody(4, 0xD000_0000L, 1, "byte de estado")
+            if (status.isNotEmpty()) {
+                loopback = status[0].toInt() != 0
+            }
         } catch (e: Exception) {
             log("Byte de estado não respondeu, seguindo: ${e.message}")
         }
-        return CurrentResult(identity, global, current)
+        return CurrentResult(identity, global, current, loopback)
     }
 
     /**
@@ -778,7 +785,7 @@ class BleClient(
                         Result.success(
                             ReadResult(
                                 identity, global, current,
-                                bankHex, stored, warning,
+                                bankHex, stored, warning, base.loopback,
                             ),
                         ),
                     )
@@ -892,6 +899,153 @@ class BleClient(
                 main.post { onDone(Result.success(Unit)) }
             } catch (e: Exception) {
                 log("Desfazer ao vivo falhou: ${e.message}")
+                main.post { onDone(Result.failure(e)) }
+            } finally {
+                busy = false
+            }
+        }.start()
+    }
+
+    /** Cor do LED ao vivo, escrita volátil já provada. */
+    fun writeLed(preset: ByteArray, onDone: (Result<Unit>) -> Unit) {
+        if (busy) {
+            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
+            return
+        }
+        busy = true
+        Thread {
+            try {
+                requireReady("mudar a cor do LED")
+                writeFrame(
+                    JSONObject().put("cmd", "frame_write_led")
+                        .put("bytes", bytesToHex(preset)),
+                    "cor do LED",
+                )
+                main.post { onDone(Result.success(Unit)) }
+            } catch (e: Exception) {
+                log("Cor do LED falhou: ${e.message}")
+                main.post { onDone(Result.failure(e)) }
+            } finally {
+                busy = false
+            }
+        }.start()
+    }
+
+    /**
+     * Bypass geral, provado em pedal real firmware 96 na fonte
+     * aberta: ligar escreve 01 em 0xE1000000 mais o slot
+     * carregado e confere slot global ff com buffer zerado.
+     * Desligar é selecionar o preset de novo e reler.
+     */
+    fun setBypass(
+        slot: Int,
+        on: Boolean,
+        onDone: (Result<WriteResult>) -> Unit,
+    ) {
+        if (busy) {
+            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
+            return
+        }
+        busy = true
+        Thread {
+            try {
+                requireReady("mudar o bypass")
+                if (on) {
+                    writeFrame(
+                        JSONObject().put("cmd", "frame_write_bypass")
+                            .put("slot", slot),
+                        "bypass do preset ${slot + 1}",
+                    )
+                    Thread.sleep(100)
+                    var global = readBody(4, 0x2000_0000L, 4, "bloco global")
+                    var current = readBody(4, 0x1000_0000L, 21, "preset atual")
+                    if ((global[2].toInt() and 0xFF) != 0xFF ||
+                        current.any { it.toInt() != 0 }
+                    ) {
+                        Thread.sleep(300)
+                        global = readBody(4, 0x2000_0000L, 4, "bloco global")
+                        current = readBody(4, 0x1000_0000L, 21, "preset atual")
+                    }
+                    if ((global[2].toInt() and 0xFF) != 0xFF ||
+                        current.any { it.toInt() != 0 }
+                    ) {
+                        throw IllegalStateException(
+                            "o pedal confirmou o bypass, mas a " +
+                                "leitura de volta não mostrou bypass",
+                        )
+                    }
+                    log("Bypass ligado e conferido na leitura de volta.")
+                    main.post {
+                        onDone(Result.success(WriteResult(global, current)))
+                    }
+                } else {
+                    writeFrame(
+                        JSONObject().put("cmd", "frame_write_select")
+                            .put("slot", slot),
+                        "sair do bypass selecionando o preset",
+                    )
+                    Thread.sleep(100)
+                    val global = readBody(4, 0x2000_0000L, 4, "bloco global")
+                    val current = readBody(4, 0x1000_0000L, 21, "preset atual")
+                    val loaded = (global[1].toInt() and 0xFF) * 4 +
+                        (global[2].toInt() and 0xFF)
+                    if (loaded != slot) {
+                        throw IllegalStateException(
+                            "saí do bypass, mas o pedal carregou " +
+                                "outro preset",
+                        )
+                    }
+                    log("Bypass desligado, preset recarregado e conferido.")
+                    main.post {
+                        onDone(Result.success(WriteResult(global, current)))
+                    }
+                }
+            } catch (e: Exception) {
+                log("Bypass falhou: ${e.message}")
+                main.post { onDone(Result.failure(e)) }
+            } finally {
+                busy = false
+            }
+        }.start()
+    }
+
+    /**
+     * Loopback da gravação, provado nos dois sentidos em pedal
+     * real firmware 96: escreve o byte de estado e relê para
+     * conferir. Sem commit, o estado fica no pedal.
+     */
+    fun setLoopback(on: Boolean, onDone: (Result<Boolean>) -> Unit) {
+        if (busy) {
+            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
+            return
+        }
+        busy = true
+        Thread {
+            try {
+                requireReady("mudar o loopback")
+                writeFrame(
+                    JSONObject().put("cmd", "frame_write_loopback")
+                        .put("on", on),
+                    if (on) "loopback ligado" else "loopback desligado",
+                )
+                val status = readBody(4, 0xD000_0000L, 1, "byte de estado")
+                val now = status.isNotEmpty() && status[0].toInt() != 0
+                if (now != on) {
+                    throw IllegalStateException(
+                        "o pedal confirmou o loopback, mas a " +
+                            "leitura de volta mostrou outro estado",
+                    )
+                }
+                log(
+                    if (on) {
+                        "Loopback ligado e conferido."
+                    } else {
+                        "Loopback desligado e conferido."
+                    },
+                )
+                main.post { onDone(Result.success(now)) }
+            } catch (e: Exception) {
+                log("Loopback falhou: ${e.message}")
                 main.post { onDone(Result.failure(e)) }
             } finally {
                 busy = false
