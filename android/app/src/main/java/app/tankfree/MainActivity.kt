@@ -53,8 +53,11 @@ import java.util.Locale
  * memória. A demonstração só abre por botão explícito em Ajustes.
  * Conectar e ler são um fluxo só: abrir o app reconecta no
  * último pedal e lê sozinho, e o botão Reconectar da tela Pedal
- * faz o mesmo, só com comandos de leitura. O botão em Ajustes é
- * só diagnóstico para reler. Gravar no pedal ainda não existe.
+ * faz o mesmo. O botão em Ajustes é só diagnóstico para reler.
+ * Editar conectado manda o ajuste ao vivo ao pedal, marcado como
+ * alterado até gravar. Gravar guarda backup dos 36 antes, grava
+ * um preset por vez com leitura de volta byte a byte e só então
+ * faz o commit, na sequência provada nas fontes.
  *
  * Em janela larga, a partir de 600dp de largura, a mesma identidade
  * vira interface de tablet: trilho lateral de navegação, duas
@@ -107,6 +110,10 @@ class MainActivity : Activity() {
     private var presetName = ""
     private var slotIndex = 6
     private var presetBytes = IntArray(21)
+
+    /** Bytes como vieram do pedal ou da biblioteca, para o
+     * estado alterado e o desfazer local antes de gravar. */
+    private var originalBytes: IntArray? = null
     private var bankPresets: List<IntArray?>? = null
     private var bankWarning: String? = null
     private var identity = ""
@@ -122,6 +129,7 @@ class MainActivity : Activity() {
     private var reconnecting = false
     private var permissionNeeded = false
     private var readingPedal = false
+    private var writingPedal = false
     private var dropRetryUsed = false
     private var destroying = false
 
@@ -132,6 +140,7 @@ class MainActivity : Activity() {
     private val reqExport = 42
     private val reqBlePerms = 43
     private var pendingExportText: String? = null
+    private var pendingExportBytes: ByteArray? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -258,6 +267,7 @@ class MainActivity : Activity() {
             presetBytes = jsonBytes(out.getJSONObject("preset").getJSONArray("bytes"))
         }
         presetName = "Limpo de demonstração"
+        originalBytes = presetBytes.copyOf()
         slotIndex = 6
         bankPresets = null
         bankWarning = null
@@ -276,6 +286,7 @@ class MainActivity : Activity() {
         return try {
             val item = JSONObject(raw)
             presetBytes = jsonBytes(item.getJSONArray("bytes"))
+            originalBytes = presetBytes.copyOf()
             presetName = item.optString("nome", "Preset do pedal")
             slotIndex = item.optInt("slot", 6)
             lastReadAt = item.optLong("quando", 0L)
@@ -396,6 +407,19 @@ class MainActivity : Activity() {
         bytes.forEach { arr.put(it) }
         return arr
     }
+
+    private fun slotLabel(i: Int): String = "%d%s".format(i / 4 + 1, 'A' + (i % 4))
+
+    private fun dirty(): Boolean {
+        val original = originalBytes ?: return false
+        return !presetBytes.contentEquals(original)
+    }
+
+    private fun bytesToByteArray(bytes: IntArray): ByteArray =
+        ByteArray(bytes.size) { bytes[it].toByte() }
+
+    private fun byteArrayToInts(bytes: ByteArray): IntArray =
+        IntArray(bytes.size) { bytes[it].toInt() and 0xFF }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -680,6 +704,8 @@ class MainActivity : Activity() {
         permissionNeeded && !ble.ready -> "Sem permissão de Bluetooth"
         source == Source.PEDAL && identity.isNotBlank() -> "$identity conectado"
         bleState.startsWith("Lendo") -> bleState
+        bleState.startsWith("Gravando") -> bleState
+        bleState.startsWith("Trocando") -> bleState
         bleState.startsWith("Procurando") -> bleState
         bleState.startsWith("Conectando") -> bleState
         bleState.startsWith("Reconectando") -> bleState
@@ -862,11 +888,10 @@ class MainActivity : Activity() {
             }
             setPadding(dp(18), dp(18), dp(18), dp(18))
         }
-        val bank = 'A' + (slotIndex / 4)
         val kicker = if (source == Source.MEMORIA) {
             "ÚLTIMO PRESET LIDO · " + lastReadWhen().uppercase(Locale("pt", "BR"))
         } else {
-            "PRESET %02d · BANCO %s".format(slotIndex + 1, bank)
+            "PRESET %s".format(slotLabel(slotIndex))
         }
         card.addView(
             text(
@@ -881,12 +906,23 @@ class MainActivity : Activity() {
             setPadding(0, dp(5), 0, dp(4))
         })
         val sub = when (source) {
-            Source.DEMO -> "Demonstração. Não veio do seu pedal"
             Source.MEMORIA ->
-                "Preset %02d, banco %s, lido do seu pedal. É memória, não o estado atual. Salvar no pedal só depois de reconectar."
-                    .format(slotIndex + 1, bank)
-            Source.BIBLIOTECA -> "Preset da biblioteca local deste aparelho"
-            else -> "Lido do pedal. Backup automático antes de gravar"
+                "Preset %s, lido do seu pedal. É memória, não o estado atual. Salvar no pedal só depois de reconectar."
+                    .format(slotLabel(slotIndex))
+            Source.BIBLIOTECA ->
+                if (dirty()) {
+                    "Preset da biblioteca, alterado e ainda não gravado no pedal."
+                } else {
+                    "Preset da biblioteca local deste aparelho. Salvar grava num slot do pedal, com backup antes."
+                }
+            Source.DEMO -> "Demonstração. Não veio do seu pedal"
+            else ->
+                if (dirty()) {
+                    "Alterado e ainda não gravado. O som já mudou no pedal, salvar guarda no slot %s."
+                        .format(slotLabel(slotIndex))
+                } else {
+                    "Lido do pedal. Backup automático antes de gravar."
+                }
         }
         card.addView(text(sub, 13f, subText))
         return card
@@ -1000,6 +1036,9 @@ class MainActivity : Activity() {
                         val i = block.switchIndex
                         presetBytes[i] = if (presetBytes[i] == 0) 1 else 0
                         render()
+                        sendLive(switchIndex = i)
+                    } else if (moved && presetBytes[block.byteIndex] != startValue) {
+                        sendLive(switchIndex = null)
                     }
                     v.performClick()
                     true
@@ -1008,6 +1047,68 @@ class MainActivity : Activity() {
             }
         }
         return box
+    }
+
+    /**
+     * Ajuste ao vivo no pedal conectado, escrita volátil provada
+     * nas fontes: bloco de botões ou chave do bloco. Não grava no
+     * slot, isso é o Salvar, com backup e leitura de volta.
+     */
+    private fun sendLive(switchIndex: Int?) {
+        if (source != Source.PEDAL || !ble.ready || writingPedal) return
+        ble.writeLive(bytesToByteArray(presetBytes), switchIndex) { result ->
+            result.onFailure { e ->
+                Toast.makeText(
+                    this,
+                    "Não consegui enviar o ajuste ao pedal: ${e.message}. " +
+                        "A alteração continua na tela, sem gravar.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+
+    private fun undoEdits() {
+        val original = originalBytes ?: return
+        presetBytes = original.copyOf()
+        render()
+        if (source == Source.PEDAL && ble.ready) {
+            ble.restoreLive(bytesToByteArray(presetBytes)) { result ->
+                result.onFailure { e ->
+                    Toast.makeText(
+                        this,
+                        "Desfiz na tela, mas o pedal não confirmou: ${e.message}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+        }
+        Toast.makeText(this, "Alterações desfeitas.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun dirtyRow(): View? {
+        if (!dirty() || source == Source.MEMORIA ||
+            source == Source.DESCONECTADO
+        ) {
+            return null
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(blockBg, 16, Color.argb(115, 230, 57, 70))
+            setPadding(dp(14), dp(8), dp(8), dp(8))
+        }
+        row.addView(
+            text(
+                "Alterado, ainda não gravado no pedal.",
+                13f,
+                redPale,
+                bold = true,
+            ),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        row.addView(smallButton("Desfazer") { undoEdits() })
+        return row
     }
 
     private fun chainGrid(): View {
@@ -1090,6 +1191,7 @@ class MainActivity : Activity() {
             items.put(JSONObject().put("nome", nome).put("bytes", bytesJson(presetBytes)))
             saveLibrary(items)
             presetName = nome
+            originalBytes = presetBytes.copyOf()
             source = Source.BIBLIOTECA
             Toast.makeText(
                 this,
@@ -1211,14 +1313,15 @@ class MainActivity : Activity() {
             }
         }
         val save = Button(this).apply {
-            text = "Salvar no pedal"
+            text = if (writingPedal) "Gravando..." else "Salvar no pedal"
+            isEnabled = !writingPedal
             isAllCaps = false
             textSize = if (wide()) 17f else 15f
             setTextColor(Color.WHITE)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             background = rounded(red, 16)
             setPadding(0, dp(14), 0, dp(14))
-            setOnClickListener { explainSave() }
+            setOnClickListener { saveFlow() }
         }
         val importBtn = Button(this).apply {
             text = "Importar"
@@ -1297,6 +1400,15 @@ class MainActivity : Activity() {
                 ).apply { setMargins(0, 0, 0, dp(14)) },
             )
             left.addView(chainGrid())
+            dirtyRow()?.let { row ->
+                left.addView(
+                    row,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { setMargins(dp(4), dp(10), dp(4), 0) },
+                )
+            }
             if (source != Source.MEMORIA) left.addView(chainHint())
             val right = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1366,6 +1478,15 @@ class MainActivity : Activity() {
             ).apply { setMargins(0, dp(18), 0, dp(14)) },
         )
         column.addView(chainGrid())
+        dirtyRow()?.let { row ->
+            column.addView(
+                row,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(dp(4), dp(10), dp(4), 0) },
+            )
+        }
         if (source != Source.MEMORIA) {
             column.addView(chainHint())
             column.addView(
@@ -1389,37 +1510,407 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun selectSlot(i: Int) {
-        val bank = bankPresets
-        val chosen = bank?.getOrNull(i)
-        if (chosen != null) {
-            slotIndex = i
-            presetBytes = chosen.copyOf()
-            presetName = "Preset %02d do pedal".format(i + 1)
-            source = Source.PEDAL
-        } else if (demo) {
+    /**
+     * Tocar num preset da grade: conectado, troca de verdade no
+     * pedal e relê o preset atual. Alteração não gravada pede
+     * confirmação antes de descartar. Sem conexão, abre local
+     * só na demonstração, sem fingir que o pedal trocou.
+     */
+    private fun selectSlot(i: Int, goPedal: Boolean = false) {
+        if (demo) {
             slotIndex = i
             presetName = if (i == 6) {
                 "Limpo de demonstração"
             } else {
-                "Preset %02d de demonstração".format(i + 1)
+                "Preset %s de demonstração".format(slotLabel(i))
             }
+            originalBytes = presetBytes.copyOf()
+            render()
+            if (goPedal) goTab("Pedal")
+            return
         }
-        render()
+        if (!ble.ready || identity.isBlank()) {
+            Toast.makeText(
+                this,
+                "Reconecte no pedal para trocar de preset nele.",
+                Toast.LENGTH_LONG,
+            ).show()
+            connectFlow()
+            return
+        }
+        if (i == slotIndex && !dirty()) {
+            if (goPedal) goTab("Pedal")
+            return
+        }
+        if (dirty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Descartar alterações?")
+                .setMessage(
+                    "O preset ${slotLabel(slotIndex)} tem alterações " +
+                        "ainda não gravadas. Trocar para " +
+                        "${slotLabel(i)} descarta essas alterações " +
+                        "no pedal e na tela.",
+                )
+                .setPositiveButton("Descartar e trocar") { _, _ ->
+                    doSelectSlot(i, goPedal)
+                }
+                .setNegativeButton("Voltar", null)
+                .show()
+            return
+        }
+        doSelectSlot(i, goPedal)
     }
 
-    private fun explainSave() {
+    private fun doSelectSlot(i: Int, goPedal: Boolean) {
+        if (writingPedal || readingPedal) return
+        writingPedal = true
+        bleState = "Trocando de preset"
+        render()
+        ble.selectPreset(i) { result ->
+            writingPedal = false
+            result.onSuccess { write ->
+                slotIndex = i
+                presetBytes = byteArrayToInts(write.currentPreset)
+                originalBytes = presetBytes.copyOf()
+                presetName = "Preset %s do pedal".format(slotLabel(i))
+                source = Source.PEDAL
+                bleState = "Pedal conectado"
+                saveLastRead()
+                Toast.makeText(
+                    this,
+                    "Preset ${slotLabel(i)} carregado no pedal.",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                if (goPedal) goTab("Pedal") else render()
+            }.onFailure { e ->
+                bleState = "Pedal conectado"
+                AlertDialog.Builder(this)
+                    .setTitle("Não consegui trocar de preset")
+                    .setMessage(
+                        "${e.message}\n\nNada foi gravado. O diagnóstico " +
+                            "em Ajustes mostra até onde foi.",
+                    )
+                    .setPositiveButton("Entendi", null)
+                    .show()
+                render()
+            }
+        }
+    }
+
+    /** Os 36 lidos completos são a base do backup antes de gravar. */
+    private fun fullBank(): List<IntArray>? {
+        val bank = bankPresets ?: return null
+        if (bank.size != 36 || bank.any { it == null }) return null
+        return bank.map { it!! }
+    }
+
+    private fun canWriteNow(): Boolean {
+        if (!ble.ready || identity.isBlank()) {
+            Toast.makeText(
+                this,
+                "Conecte no pedal antes de gravar. O botão Reconectar " +
+                    "fica na tela Pedal e a leitura acontece sozinha.",
+                Toast.LENGTH_LONG,
+            ).show()
+            return false
+        }
+        if (fullBank() == null) {
+            Toast.makeText(
+                this,
+                "Antes de gravar o TankFree precisa dos 36 presets " +
+                    "lidos para o backup. Reconecte ou releia no " +
+                    "diagnóstico de Ajustes.",
+                Toast.LENGTH_LONG,
+            ).show()
+            return false
+        }
+        if (writingPedal || readingPedal) return false
+        return true
+    }
+
+    private fun backupItems(): JSONArray {
+        val raw = getSharedPreferences("tankfree", MODE_PRIVATE)
+            .getString("backups36", "[]") ?: "[]"
+        return try {
+            JSONArray(raw)
+        } catch (_: Exception) {
+            JSONArray()
+        }
+    }
+
+    /**
+     * Backup automático dos 36 antes de qualquer escrita, com
+     * data, guardado na biblioteca e em arquivo interno. Se não
+     * der para guardar, a escrita não começa.
+     */
+    private fun createBackup(reason: String): Boolean {
+        val bank = fullBank() ?: return false
+        val pieces = JSONArray()
+        bank.forEach { preset ->
+            pieces.put(preset.joinToString("") { "%02x".format(it) })
+        }
+        val assembled = RustCore.command(
+            JSONObject().put("cmd", "assemble_bank")
+                .put("header_hex", "a55a")
+                .put("presets_hex", pieces),
+        )
+        if (!assembled.optBoolean("ok")) return false
+        val bankHex = assembled.getString("bank_hex")
+        val now = System.currentTimeMillis()
+        val whenText = SimpleDateFormat(
+            "dd/MM/yyyy 'às' HH:mm:ss",
+            Locale("pt", "BR"),
+        ).format(Date(now))
+        val item = JSONObject()
+            .put("nome", "Backup $whenText, $reason")
+            .put("quando", now)
+            .put("bank_hex", bankHex)
+        val items = backupItems()
+        val kept = JSONArray()
+        kept.put(item)
+        for (i in 0 until minOf(items.length(), 19)) {
+            kept.put(items.getJSONObject(i))
+        }
+        val saved = getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+            .putString("backups36", kept.toString())
+            .commit()
+        if (!saved) return false
+        try {
+            val dir = File(filesDir, "backups").apply { mkdirs() }
+            File(dir, "backup-$now.hex").writeText(bankHex)
+        } catch (_: Exception) {
+            // A cópia da biblioteca já está guardada e é a que a
+            // restauração usa. O arquivo interno é reforço.
+        }
+        diagnostic.append("Backup dos 36 guardado: ${item.getString("nome")}.\n")
+        return true
+    }
+
+    private fun chooseSlotDialog(title: String, action: (Int) -> Unit) {
+        val labels = Array(36) { slotLabel(it) }
         AlertDialog.Builder(this)
-            .setTitle("Ainda não grava no pedal")
-            .setMessage(
-                "Nesta versão o TankFree só lê o pedal, e a leitura " +
-                    "já foi confirmada no seu Tank-G v2. Gravar entra " +
-                    "na próxima etapa, " +
-                    "sempre com backup automático dos 36 presets antes e leitura de volta " +
-                    "para confirmar. Nada foi enviado ao pedal agora.",
-            )
-            .setPositiveButton("Entendi", null)
+            .setTitle(title)
+            .setItems(labels) { _, which -> action(which) }
+            .setNegativeButton("Cancelar", null)
             .show()
+    }
+
+    /** Salvar o preset da tela, no slot atual ou em outro. */
+    private fun saveFlow() {
+        when (source) {
+            Source.DEMO -> {
+                AlertDialog.Builder(this)
+                    .setTitle("Demonstração não grava")
+                    .setMessage(
+                        "Este preset é só demonstração e não veio do " +
+                            "seu pedal. Conecte no Tank-G v2 para editar " +
+                            "e gravar de verdade.",
+                    )
+                    .setPositiveButton("Entendi", null)
+                    .show()
+                return
+            }
+            Source.MEMORIA, Source.DESCONECTADO -> {
+                connectFlow()
+                return
+            }
+            else -> Unit
+        }
+        if (!canWriteNow()) return
+        val bytes = presetBytes.copyOf()
+        val nome = presetName
+        AlertDialog.Builder(this)
+            .setTitle("Salvar no pedal")
+            .setMessage(
+                if (dirty()) {
+                    "Gravar as alterações no preset ${slotLabel(slotIndex)} " +
+                        "ou escolher outro slot? Antes de gravar, o " +
+                        "TankFree guarda um backup dos 36 presets na " +
+                        "biblioteca e depois confere a gravação lendo " +
+                        "de volta, byte a byte."
+                } else {
+                    "Sem alterações na tela. Gravar mesmo assim no " +
+                        "preset ${slotLabel(slotIndex)}, igual ao que " +
+                        "já está lá, ou escolher outro slot? Antes de " +
+                        "gravar, o TankFree guarda um backup dos 36 " +
+                        "presets na biblioteca e depois confere lendo " +
+                        "de volta, byte a byte."
+                },
+            )
+            .setPositiveButton("Salvar em ${slotLabel(slotIndex)}") { _, _ ->
+                confirmSave(slotIndex, bytes, nome)
+            }
+            .setNeutralButton("Escolher outro slot") { _, _ ->
+                chooseSlotDialog("Gravar em qual preset?") { slot ->
+                    confirmSave(slot, bytes, nome)
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun confirmSave(slot: Int, bytes: IntArray, nome: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Gravar em ${slotLabel(slot)}?")
+            .setMessage(
+                "Isso substitui o preset ${slotLabel(slot)} do pedal " +
+                    "por \"$nome\". Um backup dos 36 presets de agora " +
+                    "fica guardado na biblioteca antes, com data, " +
+                    "para restaurar quando quiser.",
+            )
+            .setPositiveButton("Gravar") { _, _ -> doSave(slot, bytes) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun doSave(slot: Int, bytes: IntArray) {
+        if (!canWriteNow()) return
+        if (!createBackup("antes de gravar em ${slotLabel(slot)}")) {
+            AlertDialog.Builder(this)
+                .setTitle("Backup não guardado")
+                .setMessage(
+                    "Não consegui guardar o backup dos 36 presets " +
+                        "neste aparelho, então nada foi gravado no pedal.",
+                )
+                .setPositiveButton("Entendi", null)
+                .show()
+            return
+        }
+        val originalSlot = fullBank()?.get(slot)?.let { bytesToByteArray(it) }
+        writingPedal = true
+        bleState = "Gravando no pedal"
+        render()
+        ble.savePreset(slot, bytesToByteArray(bytes), originalSlot) { result ->
+            writingPedal = false
+            result.onSuccess { write ->
+                val bank = bankPresets?.toMutableList()
+                if (bank != null && slot in bank.indices) {
+                    bank[slot] = bytes.copyOf()
+                    bankPresets = bank
+                }
+                slotIndex = slot
+                presetBytes = byteArrayToInts(write.currentPreset)
+                originalBytes = presetBytes.copyOf()
+                presetName = "Preset %s do pedal".format(slotLabel(slot))
+                source = Source.PEDAL
+                bleState = "Pedal conectado"
+                saveLastRead()
+                AlertDialog.Builder(this)
+                    .setTitle("Gravado em ${slotLabel(slot)}")
+                    .setMessage(
+                        "O pedal confirmou, a leitura de volta bateu " +
+                            "byte a byte e o preset ${slotLabel(slot)} " +
+                            "está carregado. O backup de antes da " +
+                            "gravação ficou na biblioteca.",
+                    )
+                    .setPositiveButton("Beleza", null)
+                    .show()
+                render()
+            }.onFailure { e ->
+                bleState = "Pedal conectado"
+                AlertDialog.Builder(this)
+                    .setTitle("A gravação não fechou")
+                    .setMessage(
+                        "${e.message}\n\nO backup dos 36 de antes da " +
+                            "tentativa continua guardado na biblioteca. " +
+                            "O diagnóstico em Ajustes mostra até onde foi.",
+                    )
+                    .setPositiveButton("Entendi", null)
+                    .show()
+                render()
+            }
+        }
+    }
+
+    /** Gravar um preset da biblioteca num slot do pedal. */
+    private fun saveLibraryItemToPedal(nome: String, bytes: IntArray) {
+        if (!canWriteNow()) return
+        chooseSlotDialog("Gravar \"$nome\" em qual preset?") { slot ->
+            confirmSave(slot, bytes.copyOf(), nome)
+        }
+    }
+
+    /**
+     * Restaurar os 36 de um backup ou arquivo importado, um
+     * preset por vez, com backup do estado atual antes.
+     */
+    private fun restoreBankFlow(nome: String, presets: List<IntArray>) {
+        if (!canWriteNow()) return
+        AlertDialog.Builder(this)
+            .setTitle("Restaurar os 36 presets?")
+            .setMessage(
+                "\"$nome\" substitui todos os 36 presets do pedal, " +
+                    "um por vez, com leitura de volta de cada um. " +
+                    "Antes, o estado atual também vira um backup " +
+                    "na biblioteca, com data.",
+            )
+            .setPositiveButton("Restaurar") { _, _ ->
+                if (!createBackup("antes de restaurar os 36")) {
+                    Toast.makeText(
+                        this,
+                        "Não consegui guardar o backup atual. Nada foi gravado.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    return@setPositiveButton
+                }
+                writingPedal = true
+                bleState = "Gravando os 36 presets"
+                render()
+                ble.writeBank(
+                    presets.map { bytesToByteArray(it) },
+                    fullBank()?.map { bytesToByteArray(it) },
+                    slotIndex,
+                ) { result ->
+                    writingPedal = false
+                    result.onSuccess { write ->
+                        bankPresets = write.storedPresets?.map {
+                            byteArrayToInts(it)
+                        } ?: presets
+                        presetBytes = byteArrayToInts(write.currentPreset)
+                        originalBytes = presetBytes.copyOf()
+                        presetName = "Preset %s do pedal".format(slotLabel(slotIndex))
+                        source = Source.PEDAL
+                        bleState = "Pedal conectado"
+                        saveLastRead()
+                        AlertDialog.Builder(this)
+                            .setTitle("36 presets restaurados")
+                            .setMessage(
+                                "Cada preset foi gravado e lido de " +
+                                    "volta, e a conferência final dos " +
+                                    "36 bateu byte a byte.",
+                            )
+                            .setPositiveButton("Beleza", null)
+                            .show()
+                        goTab("Pedal")
+                    }.onFailure { e ->
+                        bleState = "Pedal conectado"
+                        AlertDialog.Builder(this)
+                            .setTitle("A restauração não fechou")
+                            .setMessage(
+                                "${e.message}\n\nO backup do estado de " +
+                                    "antes da tentativa continua na " +
+                                    "biblioteca para restaurar.",
+                            )
+                            .setPositiveButton("Entendi", null)
+                            .show()
+                        render()
+                    }
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    /** Presets de uma imagem de 758 bytes, validados no núcleo. */
+    private fun presetsFromBankHex(bankHex: String): List<IntArray>? {
+        val out = RustCore.command(
+            JSONObject().put("cmd", "decode_bank").put("hex", bankHex),
+        )
+        if (!out.optBoolean("ok")) return null
+        val arr = out.getJSONArray("presets")
+        return List(arr.length()) { i ->
+            jsonBytes(arr.getJSONObject(i).getJSONArray("bytes"))
+        }
     }
 
     private fun presetsTab(column: LinearLayout) {
@@ -1429,12 +1920,13 @@ class MainActivity : Activity() {
         column.addView(
             text(
                 when {
-                    bankPresets != null && bankWarning != null ->
+                    bankPresets != null && bankPresets!!.all { it != null } ->
+                        "Os 36 presets lidos do pedal. Toque num preset " +
+                            "para trocar nele de verdade."
+                    bankPresets != null ->
                         "Leitura parcial: ${bankPresets!!.count { it != null }} de 36 " +
                             "presets lidos do pedal. Os apagados não responderam. " +
-                            "Toque num lido para abrir na aba Pedal."
-                    bankPresets != null ->
-                        "Os 36 presets lidos do pedal. Toque para abrir na aba Pedal."
+                            "Reconecte para ler de novo antes de gravar."
                     demo ->
                         "Grade de demonstração dos 36 presets. Não veio do seu pedal."
                     else ->
@@ -1474,8 +1966,7 @@ class MainActivity : Activity() {
                             Toast.LENGTH_LONG,
                         ).show()
                     } else if (bankPresets != null || demo) {
-                        selectSlot(i)
-                        goTab("Pedal")
+                        selectSlot(i, goPedal = true)
                     } else {
                         connectFlow()
                     }
@@ -1490,6 +1981,28 @@ class MainActivity : Activity() {
             grid.addView(slot, lp)
         }
         column.addView(grid)
+        if (fullBank() != null) {
+            column.addView(
+                bigButton("Exportar os 36 presets (.atkg)", primary = false) {
+                    exportBank()
+                },
+            )
+        }
+        column.addView(
+            bigButton("Importar arquivo dos 36 presets (.atkg)", primary = false) {
+                pickImport()
+            },
+        )
+        column.addView(
+            text(
+                "O arquivo .atkg é a imagem dos 36 presets, o mesmo " +
+                    "formato de compartilhar do app original. Importar " +
+                    "guarda na biblioteca e só grava no pedal com a " +
+                    "sua confirmação, com backup antes.",
+                12f,
+                muted,
+            ).apply { setPadding(dp(4), dp(4), dp(4), 0) },
+        )
     }
 
     private fun libraryItems(): JSONArray {
@@ -1538,9 +2051,16 @@ class MainActivity : Activity() {
             )
             row.addView(smallButton("Abrir") {
                 presetBytes = jsonBytes(item.getJSONArray("bytes"))
+                originalBytes = presetBytes.copyOf()
                 presetName = item.optString("nome", "Preset")
                 source = Source.BIBLIOTECA
                 goTab("Pedal")
+            })
+            row.addView(smallButton("Gravar no pedal") {
+                saveLibraryItemToPedal(
+                    item.optString("nome", "Preset"),
+                    jsonBytes(item.getJSONArray("bytes")),
+                )
             })
             row.addView(smallButton("Exportar") {
                 exportPreset(item.optString("nome", "Preset"), jsonBytes(item.getJSONArray("bytes")))
@@ -1554,6 +2074,59 @@ class MainActivity : Activity() {
             itemsGrid.addView(row, lp)
         }
         if (items.length() > 0) column.addView(itemsGrid)
+        val backups = backupItems()
+        if (backups.length() > 0) {
+            column.addView(
+                text("Backups dos 36 presets", 18f, paper, bold = true)
+                    .apply { setPadding(0, dp(16), 0, dp(4)) },
+            )
+            column.addView(
+                text(
+                    "Guardados automaticamente antes de cada gravação, " +
+                        "com data. Restaurar grava os 36 de volta, um " +
+                        "por vez, com backup do estado atual antes.",
+                    13f,
+                    muted,
+                ).apply { setPadding(0, 0, 0, dp(8)) },
+            )
+            for (i in 0 until backups.length()) {
+                val backup = backups.getJSONObject(i)
+                val nome = backup.optString("nome", "Backup dos 36")
+                val bankHex = backup.optString("bank_hex", "")
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = rounded(blockBg, 16, cardLine)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                }
+                row.addView(
+                    text(nome, 14f, paper, bold = true),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                row.addView(smallButton("Restaurar") {
+                    val presets = presetsFromBankHex(bankHex)
+                    if (presets == null) {
+                        Toast.makeText(
+                            this,
+                            "Este backup não passou na conferência do núcleo.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    } else {
+                        restoreBankFlow(nome, presets)
+                    }
+                })
+                row.addView(smallButton("Exportar") {
+                    exportBankHex(nome, bankHex)
+                })
+                column.addView(
+                    row,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) },
+                )
+            }
+        }
         val libraryActions = LinearLayout(this).apply {
             orientation = if (wide()) {
                 LinearLayout.HORIZONTAL
@@ -1782,9 +2355,9 @@ class MainActivity : Activity() {
             text(
                 "Conectar já lê sozinho: preset atual e os 36 presets " +
                     "guardados. O botão de diagnóstico acima só relê " +
-                    "para conferir, nunca é etapa obrigatória. Tudo " +
-                    "somente leitura, nenhum comando de escrita é " +
-                    "enviado. Feche o app oficial antes, o pedal " +
+                    "para conferir, nunca é etapa obrigatória. Gravar " +
+                    "guarda backup dos 36 na biblioteca antes e confere " +
+                    "lendo de volta. Feche o app oficial antes, o pedal " +
                     "aceita uma conexão por vez.",
                 12f,
                 muted,
@@ -2020,7 +2593,8 @@ class MainActivity : Activity() {
                 presetBytes = IntArray(read.currentPreset.size) {
                     read.currentPreset[it].toInt() and 0xFF
                 }
-                presetName = "Preset %02d do pedal".format(slotIndex + 1)
+                originalBytes = presetBytes.copyOf()
+                presetName = "Preset %s do pedal".format(slotLabel(slotIndex))
                 // Salva já o preset atual lido. Se os guardados
                 // fecharem parciais, ele continua como último
                 // preset lido, sem descartar o que já leu.
@@ -2052,11 +2626,23 @@ class MainActivity : Activity() {
                     ).show()
                     render()
                 } else if (read.warning != null) {
+                    val complete = read.storedRead == 36
                     AlertDialog.Builder(this)
-                        .setTitle("Leitura parcial, preset atual salvo")
+                        .setTitle(
+                            if (complete) {
+                                "Leitura completa dos 36"
+                            } else {
+                                "Leitura parcial, preset atual salvo"
+                            },
+                        )
                         .setMessage(
                             "${read.identity} respondeu e o preset " +
                                 "atual foi lido e salvo neste aparelho. " +
+                                if (complete) {
+                                    "Os 36 presets foram lidos um a um. "
+                                } else {
+                                    ""
+                                } +
                                 "Aviso: ${read.warning}. Nada foi " +
                                 "escrito no pedal. O diagnóstico em " +
                                 "Ajustes mostra bytes, notificações e " +
@@ -2112,6 +2698,68 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Exportar os 36 lidos como arquivo .atkg de 758 bytes. */
+    private fun exportBank() {
+        val bank = fullBank()
+        if (bank == null) {
+            Toast.makeText(
+                this,
+                "Leia os 36 presets do pedal antes de exportar.",
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        val pieces = JSONArray()
+        bank.forEach { preset ->
+            pieces.put(preset.joinToString("") { "%02x".format(it) })
+        }
+        val assembled = RustCore.command(
+            JSONObject().put("cmd", "assemble_bank")
+                .put("header_hex", "a55a")
+                .put("presets_hex", pieces),
+        )
+        if (!assembled.optBoolean("ok")) {
+            Toast.makeText(
+                this,
+                assembled.optString("error", "Não consegui montar o arquivo."),
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        exportBankHex("tankfree-36-presets", assembled.getString("bank_hex"))
+    }
+
+    private fun exportBankHex(nome: String, bankHex: String) {
+        val bytes = try {
+            ByteArray(bankHex.length / 2) {
+                bankHex.substring(it * 2, it * 2 + 2).toInt(16).toByte()
+            }
+        } catch (_: Exception) {
+            Toast.makeText(this, "Arquivo dos 36 inválido.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (bytes.size != 758) {
+            Toast.makeText(this, "Arquivo dos 36 inválido.", Toast.LENGTH_LONG).show()
+            return
+        }
+        pendingExportBytes = bytes
+        pendingExportText = null
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/octet-stream"
+            putExtra(
+                Intent.EXTRA_TITLE,
+                nome.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".atkg",
+            )
+        }
+        try {
+            startActivityForResult(intent, reqExport)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Nenhum seletor de arquivos neste aparelho.", Toast.LENGTH_LONG)
+                .show()
+        }
+    }
+
     private fun exportPreset(nome: String, bytes: IntArray) {
         val out = RustCore.command(
             JSONObject()
@@ -2125,6 +2773,7 @@ class MainActivity : Activity() {
             return
         }
         pendingExportText = out.getString("text")
+        pendingExportBytes = null
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/json"
@@ -2141,6 +2790,49 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Arquivo .atkg dos 36: valida no núcleo, guarda na
+     * biblioteca como backup com data e só grava no pedal com
+     * confirmação, pelo mesmo caminho seguro da restauração.
+     */
+    private fun importBankFile(raw: ByteArray) {
+        val bankHex = raw.joinToString("") { "%02x".format(it) }
+        val presets = presetsFromBankHex(bankHex)
+            ?: throw IllegalStateException(
+                "arquivo .atkg não passou na conferência dos 36 presets",
+            )
+        val now = System.currentTimeMillis()
+        val whenText = SimpleDateFormat(
+            "dd/MM/yyyy 'às' HH:mm:ss",
+            Locale("pt", "BR"),
+        ).format(Date(now))
+        val nome = "Arquivo dos 36 importado em $whenText"
+        val items = backupItems()
+        val kept = JSONArray()
+        kept.put(
+            JSONObject().put("nome", nome).put("quando", now)
+                .put("bank_hex", bankHex),
+        )
+        for (i in 0 until minOf(items.length(), 19)) {
+            kept.put(items.getJSONObject(i))
+        }
+        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+            .putString("backups36", kept.toString()).apply()
+        AlertDialog.Builder(this)
+            .setTitle("36 presets importados")
+            .setMessage(
+                "O arquivo passou na conferência e ficou guardado na " +
+                    "biblioteca como \"$nome\". Gravar no pedal agora " +
+                    "substitui os 36, um por vez, com backup do estado " +
+                    "atual antes e leitura de volta de cada um.",
+            )
+            .setPositiveButton("Gravar no pedal agora") { _, _ ->
+                restoreBankFlow(nome, presets)
+            }
+            .setNegativeButton("Só guardar", null)
+            .show()
+    }
+
     @Deprecated("resultado dos seletores")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
@@ -2150,9 +2842,17 @@ class MainActivity : Activity() {
         when (requestCode) {
             reqImport -> {
                 try {
-                    val text = contentResolver.openInputStream(uri)
-                        ?.bufferedReader()?.use { it.readText() }
+                    val raw = contentResolver.openInputStream(uri)
+                        ?.use { it.readBytes() }
                         ?: throw IllegalStateException("arquivo vazio")
+                    if (raw.size == 758 &&
+                        (raw[0].toInt() and 0xFF) == 0xA5 &&
+                        (raw[1].toInt() and 0xFF) == 0x5A
+                    ) {
+                        importBankFile(raw)
+                        return
+                    }
+                    val text = String(raw, Charsets.UTF_8)
                     val out = RustCore.command(
                         JSONObject().put("cmd", "import_json").put("text", text),
                     )
@@ -2164,6 +2864,7 @@ class MainActivity : Activity() {
                         out.getJSONObject("preset").getJSONArray("bytes"),
                     )
                     presetBytes = bytes
+                    originalBytes = bytes.copyOf()
                     presetName = nome
                     source = Source.BIBLIOTECA
                     val items = libraryItems()
@@ -2185,11 +2886,25 @@ class MainActivity : Activity() {
             }
             reqExport -> {
                 try {
-                    val text = pendingExportText ?: return
+                    val bytes = pendingExportBytes
+                    val text = pendingExportText
+                    if (bytes == null && text == null) return
                     contentResolver.openOutputStream(uri)?.use {
-                        it.write(text.toByteArray(Charsets.UTF_8))
+                        if (bytes != null) {
+                            it.write(bytes)
+                        } else {
+                            it.write(text!!.toByteArray(Charsets.UTF_8))
+                        }
                     }
-                    Toast.makeText(this, "Preset exportado.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this,
+                        if (bytes != null) {
+                            "Arquivo dos 36 presets exportado."
+                        } else {
+                            "Preset exportado."
+                        },
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 } catch (e: Exception) {
                     Toast.makeText(
                         this,
@@ -2198,6 +2913,7 @@ class MainActivity : Activity() {
                     ).show()
                 }
                 pendingExportText = null
+                pendingExportBytes = null
             }
         }
     }

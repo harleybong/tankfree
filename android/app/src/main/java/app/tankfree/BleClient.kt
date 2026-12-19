@@ -23,15 +23,21 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Bluetooth do Tank-G v2, somente leitura nesta etapa.
+ * Bluetooth do Tank-G v2: leitura e escrita provadas nas fontes.
  *
  * O canal do fabricante é o serviço ae40, com escrita na
- * característica ae41 e notificações na ae42. Os quadros enviados
- * são só os de consulta e leitura montados pelo núcleo Rust, que
- * recusa qualquer endereço fora da lista permitida. Nenhum comando
- * de escrita de preset existe neste arquivo.
+ * característica ae41 e notificações na ae42. Todos os quadros
+ * são montados pelo núcleo Rust, que só aceita a lista fechada de
+ * leitura e de escrita: bloco de botões, chaves e LED do preset
+ * atual, um preset guardado por vez, commit e seleção. Apagar,
+ * firmware e restauração de fábrica não existem aqui.
  *
- * Fontes e evidências em PROTOCOLO.md.
+ * Gravar segue a sequência do app original documentada na fonte
+ * aberta: gravar o slot, ler de volta e comparar byte a byte,
+ * esperar 300 ms, commit, esperar 100 ms, selecionar o preset e
+ * conferir o preset atual. Toda escrita espera o ACK exato do
+ * pedal. Quem chama guarda backup dos 36 antes da primeira
+ * escrita. Fontes e evidências em PROTOCOLO.md.
  */
 class BleClient(
     private val ctx: Context,
@@ -49,7 +55,16 @@ class BleClient(
         private const val REPLY_TIMEOUT_S = 8L
         private const val PIECE_TIMEOUT_S = 3L
         private const val IMAGE_TIMEOUT_S = 4L
+        private const val WRITE_TIMEOUT_S = 4L
     }
+
+    /** Resultado de gravar ou restaurar, já conferido no pedal. */
+    data class WriteResult(
+        val global: ByteArray,
+        val currentPreset: ByteArray,
+        /** Os 36 relidos depois, só na restauração completa. */
+        val storedPresets: List<ByteArray>? = null,
+    )
 
     data class CurrentResult(
         val identity: String,
@@ -98,7 +113,7 @@ class BleClient(
     private var manualDisconnect = false
 
     @Volatile
-    private var reading = false
+    private var busy = false
 
     private val rxBuffer = mutableListOf<Byte>()
     @Volatile
@@ -109,6 +124,9 @@ class BleClient(
     private var pendingReply: ByteArray? = null
     @Volatile
     private var pendingLatch: CountDownLatch? = null
+
+    @Volatile
+    private var mtu = 23
 
     private fun log(msg: String) = main.post { onLog(msg) }
     private fun state(msg: String) = main.post { onState(msg) }
@@ -354,6 +372,7 @@ class BleClient(
 
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+            this@BleClient.mtu = mtu
             log("MTU negociado: $mtu.")
             g.discoverServices()
         }
@@ -403,7 +422,7 @@ class BleClient(
                     ready = true
                     connectDeadline?.let { main.removeCallbacks(it) }
                     state("Pedal conectado")
-                    log("Canal de leitura pronto.")
+                    log("Canal do pedal pronto.")
                     val name = connectedName ?: "Tank-G v2"
                     val address = connectedAddress ?: g.device.address
                     finishOutcome(true)
@@ -474,20 +493,30 @@ class BleClient(
         pendingReply = null
         val latch = CountDownLatch(1)
         pendingLatch = latch
-        val ok = if (Build.VERSION.SDK_INT >= 33) {
-            g.writeCharacteristic(
-                ch,
-                frame,
-                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
-            ) == BluetoothGatt.GATT_SUCCESS
-        } else {
-            @Suppress("DEPRECATION")
-            ch.value = frame
-            ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-            @Suppress("DEPRECATION")
-            g.writeCharacteristic(ch)
+        // Quadro maior que o MTU vai em pedaços seguidos, como na
+        // fonte aberta. Os quadros desta versão cabem num envio
+        // no MTU negociado, o pedaço é só proteção.
+        val pieceSize = maxOf(20, mtu - 3)
+        var sent = 0
+        while (sent < frame.size) {
+            val piece = frame.copyOfRange(sent, minOf(frame.size, sent + pieceSize))
+            val ok = if (Build.VERSION.SDK_INT >= 33) {
+                g.writeCharacteristic(
+                    ch,
+                    piece,
+                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
+                ) == BluetoothGatt.GATT_SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                ch.value = piece
+                ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                @Suppress("DEPRECATION")
+                g.writeCharacteristic(ch)
+            }
+            if (!ok) throw IllegalStateException("não consegui enviar o pedido de $what")
+            sent += piece.size
+            if (sent < frame.size) Thread.sleep(30)
         }
-        if (!ok) throw IllegalStateException("não consegui enviar o pedido de $what")
         if (!latch.await(timeoutS, TimeUnit.SECONDS)) {
             val esperado = synchronized(rxBuffer) {
                 if (rxBuffer.size >= 6) {
@@ -600,11 +629,11 @@ class BleClient(
      * completo dos 36. Somente leitura, em fio de fundo.
      */
     fun readCurrent(onDone: (Result<CurrentResult>) -> Unit) {
-        if (reading) {
-            onDone(Result.failure(IllegalStateException("já há uma leitura em andamento")))
+        if (busy) {
+            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
             return
         }
-        reading = true
+        busy = true
         Thread {
             try {
                 val result = readIdentityAndCurrent()
@@ -613,7 +642,7 @@ class BleClient(
                 log("Leitura do preset atual falhou: ${e.message}")
                 main.post { onDone(Result.failure(e)) }
             } finally {
-                reading = false
+                busy = false
             }
         }.start()
     }
@@ -627,11 +656,11 @@ class BleClient(
      * fio de fundo.
      */
     fun testRead(onDone: (Result<ReadResult>) -> Unit) {
-        if (reading) {
-            onDone(Result.failure(IllegalStateException("já há uma leitura em andamento")))
+        if (busy) {
+            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
             return
         }
-        reading = true
+        busy = true
         Thread {
             try {
                 val base = readIdentityAndCurrent()
@@ -758,7 +787,343 @@ class BleClient(
                 log("Teste de leitura falhou: ${e.message}")
                 main.post { onDone(Result.failure(e)) }
             } finally {
-                reading = false
+                busy = false
+            }
+        }.start()
+    }
+
+    /**
+     * Envia um quadro de escrita montado pelo núcleo e só aceita
+     * o ACK exato do pedal. Outra resposta é recusa, sem repetir
+     * escrita persistente por conta própria.
+     */
+    private fun writeAndAck(frame: ByteArray, what: String) {
+        log("Enviando $what.")
+        val reply = sendAndWait(frame, what, WRITE_TIMEOUT_S)
+        val checked = RustCore.command(
+            JSONObject().put("cmd", "check_ack").put("hex", bytesToHex(reply)),
+        )
+        if (!checked.optBoolean("ok")) {
+            throw IllegalStateException(
+                checked.optString("error", "o pedal não confirmou $what"),
+            )
+        }
+        log("Pedal confirmou $what.")
+    }
+
+    private fun writeFrame(json: JSONObject, what: String) {
+        writeAndAck(frameFromRust(json), what)
+    }
+
+    private fun requireReady(action: String) {
+        if (!ready || connectedName == null) {
+            throw IllegalStateException("conecte no pedal antes de $action")
+        }
+    }
+
+    /** Edição ao vivo volátil: bloco de botões ou uma chave. */
+    fun writeLive(
+        preset: ByteArray,
+        switchIndex: Int?,
+        onDone: (Result<Unit>) -> Unit,
+    ) {
+        if (busy) {
+            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
+            return
+        }
+        busy = true
+        Thread {
+            try {
+                requireReady("editar")
+                if (switchIndex != null) {
+                    writeFrame(
+                        JSONObject().put("cmd", "frame_write_switch")
+                            .put("index", switchIndex)
+                            .put("on", preset[switchIndex].toInt() != 0),
+                        "chave do bloco ${switchIndex + 1}",
+                    )
+                } else {
+                    writeFrame(
+                        JSONObject().put("cmd", "frame_write_knob")
+                            .put("bytes", bytesToHex(preset)),
+                        "ajuste dos botões",
+                    )
+                }
+                main.post { onDone(Result.success(Unit)) }
+            } catch (e: Exception) {
+                log("Edição ao vivo falhou: ${e.message}")
+                main.post { onDone(Result.failure(e)) }
+            } finally {
+                busy = false
+            }
+        }.start()
+    }
+
+    /** Desfazer ao vivo por completo: chaves, botões e LED. */
+    fun restoreLive(preset: ByteArray, onDone: (Result<Unit>) -> Unit) {
+        if (busy) {
+            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
+            return
+        }
+        busy = true
+        Thread {
+            try {
+                requireReady("desfazer")
+                for (i in 0..3) {
+                    writeFrame(
+                        JSONObject().put("cmd", "frame_write_switch")
+                            .put("index", i)
+                            .put("on", preset[i].toInt() != 0),
+                        "chave do bloco ${i + 1}",
+                    )
+                    Thread.sleep(20)
+                }
+                writeFrame(
+                    JSONObject().put("cmd", "frame_write_knob")
+                        .put("bytes", bytesToHex(preset)),
+                    "ajuste dos botões",
+                )
+                Thread.sleep(20)
+                writeFrame(
+                    JSONObject().put("cmd", "frame_write_led")
+                        .put("bytes", bytesToHex(preset)),
+                    "cor do LED",
+                )
+                main.post { onDone(Result.success(Unit)) }
+            } catch (e: Exception) {
+                log("Desfazer ao vivo falhou: ${e.message}")
+                main.post { onDone(Result.failure(e)) }
+            } finally {
+                busy = false
+            }
+        }.start()
+    }
+
+    /**
+     * Trocar de preset no pedal pela grade: seleção provada nas
+     * fontes, espera de 100 ms e leitura do bloco global e do
+     * preset atual para confirmar onde o pedal parou.
+     */
+    fun selectPreset(slot: Int, onDone: (Result<WriteResult>) -> Unit) {
+        if (busy) {
+            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
+            return
+        }
+        busy = true
+        Thread {
+            try {
+                requireReady("trocar de preset")
+                state("Trocando de preset")
+                writeFrame(
+                    JSONObject().put("cmd", "frame_write_select").put("slot", slot),
+                    "seleção do preset ${slot + 1}",
+                )
+                Thread.sleep(100)
+                var global = readBody(4, 0x2000_0000L, 4, "bloco global")
+                var bank = global[1].toInt() and 0xFF
+                var loaded = global[2].toInt() and 0xFF
+                var tries = 0
+                while (bank * 4 + loaded != slot && tries < 2) {
+                    // O pedal pode responder carregando por um
+                    // ciclo. Relê antes de declarar divergência.
+                    Thread.sleep(300)
+                    global = readBody(4, 0x2000_0000L, 4, "bloco global")
+                    bank = global[1].toInt() and 0xFF
+                    loaded = global[2].toInt() and 0xFF
+                    tries += 1
+                }
+                val current = readBody(4, 0x1000_0000L, 21, "preset atual")
+                if (bank * 4 + loaded != slot) {
+                    throw IllegalStateException(
+                        "o pedal selecionou outro preset, banco " +
+                            "${bank + 1} slot ${loaded + 1}",
+                    )
+                }
+                state("Pedal conectado")
+                main.post { onDone(Result.success(WriteResult(global, current))) }
+            } catch (e: Exception) {
+                log("Troca de preset falhou: ${e.message}")
+                main.post { onDone(Result.failure(e)) }
+            } finally {
+                busy = false
+            }
+        }.start()
+    }
+
+    /**
+     * Gravar um preset num slot, na sequência do original com
+     * conferência nossa: gravar, ler o slot de volta e comparar
+     * byte a byte, esperar 300 ms, commit, esperar 100 ms,
+     * selecionar o slot e conferir o preset atual. Se a leitura
+     * de volta divergir antes do commit, tenta devolver os bytes
+     * originais do slot e não faz commit.
+     */
+    fun savePreset(
+        slot: Int,
+        preset: ByteArray,
+        originalSlot: ByteArray?,
+        onDone: (Result<WriteResult>) -> Unit,
+    ) {
+        if (busy) {
+            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
+            return
+        }
+        busy = true
+        Thread {
+            try {
+                requireReady("gravar")
+                state("Gravando no pedal")
+                writeSlotAndVerify(slot, preset, originalSlot)
+                Thread.sleep(300)
+                writeFrame(
+                    JSONObject().put("cmd", "frame_write_commit"),
+                    "commit da gravação",
+                )
+                Thread.sleep(100)
+                writeFrame(
+                    JSONObject().put("cmd", "frame_write_select").put("slot", slot),
+                    "seleção do preset gravado",
+                )
+                Thread.sleep(100)
+                val global = readBody(4, 0x2000_0000L, 4, "bloco global")
+                val current = readBody(4, 0x1000_0000L, 21, "preset atual")
+                if (!current.contentEquals(preset)) {
+                    throw IllegalStateException(
+                        "gravou e selecionou, mas o preset atual lido " +
+                            "divergiu do enviado. O backup continua " +
+                            "guardado na biblioteca",
+                    )
+                }
+                log("Gravação conferida byte a byte no preset ${slot + 1}.")
+                state("Pedal conectado")
+                main.post { onDone(Result.success(WriteResult(global, current))) }
+            } catch (e: Exception) {
+                log("Gravação falhou: ${e.message}")
+                main.post { onDone(Result.failure(e)) }
+            } finally {
+                busy = false
+            }
+        }.start()
+    }
+
+    private fun writeSlotAndVerify(
+        slot: Int,
+        preset: ByteArray,
+        originalSlot: ByteArray?,
+    ) {
+        writeFrame(
+            JSONObject().put("cmd", "frame_write_slot")
+                .put("slot", slot)
+                .put("bytes", bytesToHex(preset)),
+            "gravação do preset ${slot + 1}",
+        )
+        val back = readBody(
+            4, 2L + 21L * slot, 21,
+            "leitura de volta do preset ${slot + 1}",
+            PIECE_TIMEOUT_S,
+        )
+        if (!back.contentEquals(preset)) {
+            var rollback = ""
+            if (originalSlot != null) {
+                rollback = try {
+                    writeFrame(
+                        JSONObject().put("cmd", "frame_write_slot")
+                            .put("slot", slot)
+                            .put("bytes", bytesToHex(originalSlot)),
+                        "devolução dos bytes originais do preset ${slot + 1}",
+                    )
+                    val restored = readBody(
+                        4, 2L + 21L * slot, 21,
+                        "conferência da devolução do preset ${slot + 1}",
+                        PIECE_TIMEOUT_S,
+                    )
+                    if (restored.contentEquals(originalSlot)) {
+                        " Os bytes originais foram devolvidos e conferidos, sem commit."
+                    } else {
+                        " A devolução dos bytes originais não conferiu."
+                    }
+                } catch (e: Exception) {
+                    " A devolução dos bytes originais falhou: ${e.message}."
+                }
+            }
+            throw IllegalStateException(
+                "a leitura de volta do preset ${slot + 1} divergiu " +
+                    "do enviado, commit não feito.$rollback " +
+                    "O backup continua guardado na biblioteca",
+            )
+        }
+        log("Leitura de volta do preset ${slot + 1} igual, byte a byte.")
+    }
+
+    /**
+     * Restaurar ou importar os 36, um preset por vez no mesmo
+     * ritmo da leitura: gravar e ler de volta cada slot, commit
+     * uma vez no fim, selecionar o slot pedido e reler os 36
+     * comparando todos. Falha no meio para sem commit e avisa.
+     */
+    fun writeBank(
+        presets: List<ByteArray>,
+        originals: List<ByteArray>?,
+        selectSlot: Int,
+        onDone: (Result<WriteResult>) -> Unit,
+    ) {
+        if (busy) {
+            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
+            return
+        }
+        if (presets.size != 36) {
+            onDone(Result.failure(IllegalStateException("restaurar precisa dos 36 presets")))
+            return
+        }
+        busy = true
+        Thread {
+            try {
+                requireReady("restaurar")
+                state("Gravando os 36 presets")
+                for (i in 0 until 36) {
+                    writeSlotAndVerify(i, presets[i], originals?.getOrNull(i))
+                    Thread.sleep(20)
+                }
+                Thread.sleep(300)
+                writeFrame(
+                    JSONObject().put("cmd", "frame_write_commit"),
+                    "commit da restauração",
+                )
+                Thread.sleep(100)
+                writeFrame(
+                    JSONObject().put("cmd", "frame_write_select").put("slot", selectSlot),
+                    "seleção do preset atual",
+                )
+                Thread.sleep(100)
+                val global = readBody(4, 0x2000_0000L, 4, "bloco global")
+                val current = readBody(4, 0x1000_0000L, 21, "preset atual")
+                val stored = mutableListOf<ByteArray>()
+                for (i in 0 until 36) {
+                    val back = readBody(
+                        4, 2L + 21L * i, 21,
+                        "conferência final do preset ${i + 1} de 36",
+                        PIECE_TIMEOUT_S,
+                    )
+                    if (!back.contentEquals(presets[i])) {
+                        throw IllegalStateException(
+                            "a conferência final divergiu no preset " +
+                                "${i + 1} de 36. O backup de antes da " +
+                                "restauração continua na biblioteca",
+                        )
+                    }
+                    stored += back
+                    Thread.sleep(20)
+                }
+                log("Restauração conferida: 36 presets iguais, byte a byte.")
+                state("Pedal conectado")
+                main.post {
+                    onDone(Result.success(WriteResult(global, current, stored)))
+                }
+            } catch (e: Exception) {
+                log("Restauração falhou: ${e.message}")
+                main.post { onDone(Result.failure(e)) }
+            } finally {
+                busy = false
             }
         }.start()
     }

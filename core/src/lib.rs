@@ -1,12 +1,13 @@
 //! Núcleo do TankFree.
 //!
 //! Cuida do modelo de preset do M-VAVE Tank-G v2 (registro de 21
-//! bytes), dos quadros de leitura do canal Bluetooth do fabricante
-//! e do formato local de importação e exportação. Nesta etapa o
-//! núcleo só monta comandos de leitura (consulta de nome e versão e
-//! leitura de memória). Comando de escrita no pedal não existe aqui
-//! de propósito: gravar só entra depois da leitura confirmada no
-//! aparelho real, com backup antes e leitura de volta.
+//! bytes), dos quadros de leitura e escrita do canal Bluetooth do
+//! fabricante e do formato local de importação e exportação. A
+//! escrita só monta os quadros provados nas fontes, numa lista
+//! fechada: bloco de botões, chaves de bloco e LED do preset
+//! atual, um preset guardado por vez, commit e seleção de preset.
+//! Apagar, firmware, reparo e restauração de fábrica não existem
+//! aqui. Quem chama grava com backup antes e leitura de volta.
 //!
 //! Fatos de protocolo reimplementados do zero a partir de fontes
 //! abertas citadas em PROTOCOLO.md. Nenhum código de terceiros foi
@@ -20,7 +21,13 @@ pub const PRESET_COUNT: usize = 36;
 pub const BANK_LEN: usize = 2 + PRESET_LEN * PRESET_COUNT; // 758
 
 pub const CMD_QUERY: u8 = 0x11;
+pub const CMD_WRITE: u8 = 0x22;
 pub const CMD_READ: u8 = 0x23;
+
+/// Confirmação de escrita do pedal, byte a byte como nas capturas
+/// da fonte aberta em firmware 96. Qualquer outra resposta é
+/// recusa do pedal e nunca vira sucesso aqui.
+pub const WRITE_ACK: [u8; 8] = [0x00, 0x59, 0x00, 0x01, 0x00, 0x00, 0x00, 0xFF];
 
 /// Preset no formato cru do pedal, 21 bytes. Os nomes dos campos
 /// seguem o mapa de bytes documentado nas fontes abertas.
@@ -217,8 +224,8 @@ pub fn frame_query() -> Vec<u8> {
     frame(CMD_QUERY, &[])
 }
 
-/// Leituras permitidas nesta etapa. Qualquer outro endereço,
-/// tipo ou tamanho é recusado aqui, antes de chegar ao Bluetooth.
+/// Leituras permitidas. Qualquer outro endereço, tipo ou tamanho
+/// é recusado aqui, antes de chegar ao Bluetooth.
 fn read_allowed(tipo: u8, addr: u32, len: u32) -> bool {
     match (tipo, addr, len) {
         (5, 0xD000_0000, 32) => true,  // bloco de informações do aparelho
@@ -243,6 +250,87 @@ pub fn frame_read(tipo: u8, addr: u32, len: u32) -> Result<Vec<u8>, String> {
     body.extend_from_slice(&addr.to_le_bytes());
     body.extend_from_slice(&len.to_le_bytes()[..3]);
     Ok(frame(CMD_READ, &body))
+}
+
+/// Quadro de escrita de memória, comando 0x22, tipo 4, mesmo
+/// formato da leitura com os dados depois do prefixo de 8 bytes.
+/// Só as funções abaixo chamam isto, cada uma com endereço e
+/// tamanho fixos da lista provada. Não há escrita genérica.
+fn frame_write(addr: u32, data: &[u8]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(8 + data.len());
+    body.push(4);
+    body.extend_from_slice(&addr.to_le_bytes());
+    body.extend_from_slice(&(data.len() as u32).to_le_bytes()[..3]);
+    body.extend_from_slice(data);
+    frame(CMD_WRITE, &body)
+}
+
+fn check_slot(slot: u32) -> Result<usize, String> {
+    if slot as usize >= PRESET_COUNT {
+        return Err(format!("slot fora de 0 a 35: {slot}"));
+    }
+    Ok(slot as usize)
+}
+
+/// Bloco de botões do preset atual, bytes 4 a 17 em 0x10000004.
+/// É a escrita volátil que o app original faz ao mover um botão:
+/// muda o som na hora, sem gravar no slot e sem commit.
+pub fn frame_write_knob_block(preset: &[u8]) -> Result<Vec<u8>, String> {
+    let p = Preset::from_bytes(preset)?;
+    Ok(frame_write(0x1000_0004, &p.to_bytes()[4..18]))
+}
+
+/// Chave de bloco do preset atual, 0 amp, 1 mod, 2 delay e
+/// 3 reverb, um byte em 0x10000000 mais o índice. Volátil.
+pub fn frame_write_switch(index: u32, on: bool) -> Result<Vec<u8>, String> {
+    if index > 3 {
+        return Err(format!("chave de bloco fora de 0 a 3: {index}"));
+    }
+    Ok(frame_write(0x1000_0000 + index, &[if on { 1 } else { 0 }]))
+}
+
+/// Cor do LED do preset atual, bytes 18 a 20 em 0x10000012.
+/// Volátil, usada para desfazer uma edição ao vivo por completo.
+pub fn frame_write_led(preset: &[u8]) -> Result<Vec<u8>, String> {
+    let p = Preset::from_bytes(preset)?;
+    Ok(frame_write(0x1000_0012, &p.led))
+}
+
+/// Um preset guardado, 21 bytes em 2 mais 21 vezes o slot.
+/// Persistente só depois do commit, na sequência do original:
+/// gravar o slot, ler de volta, esperar, commit, esperar,
+/// selecionar o preset e conferir o preset atual.
+pub fn frame_write_stored_slot(slot: u32, preset: &[u8]) -> Result<Vec<u8>, String> {
+    let slot = check_slot(slot)?;
+    let p = Preset::from_bytes(preset)?;
+    Ok(frame_write((2 + PRESET_LEN * slot) as u32, &p.to_bytes()))
+}
+
+/// Commit da área guardada: escrita vazia em 0xF0000000, o
+/// quadro exato documentado nas fontes. Só entra depois de um
+/// slot gravado e lido de volta igual.
+pub fn frame_write_commit() -> Vec<u8> {
+    frame_write(0xF000_0000, &[])
+}
+
+/// Selecionar preset no pedal: um byte 01 em 0xE0000000 mais o
+/// slot. Depois o preset atual é relido para confirmar.
+pub fn frame_write_select(slot: u32) -> Result<Vec<u8>, String> {
+    let slot = check_slot(slot)?;
+    Ok(frame_write(0xE000_0000 + slot as u32, &[1]))
+}
+
+/// A resposta de uma escrita só é sucesso se for o ACK exato.
+/// Outra coisa é recusa ou resposta desconhecida do pedal.
+pub fn check_write_ack(bytes: &[u8]) -> Result<(), String> {
+    if bytes == WRITE_ACK {
+        Ok(())
+    } else {
+        Err(format!(
+            "o pedal não confirmou a escrita, respondeu {}",
+            to_hex(bytes)
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -472,6 +560,33 @@ pub fn command(input: &str) -> String {
                 let len = v.get("len").and_then(|l| l.as_u64()).unwrap_or(0) as u32;
                 Ok(json!({"ok": true, "hex": to_hex(&frame_read(tipo, addr, len)?)}))
             }
+            "frame_write_knob" => {
+                let bytes = bytes_arg(&v, "bytes")?;
+                Ok(json!({"ok": true, "hex": to_hex(&frame_write_knob_block(&bytes)?)}))
+            }
+            "frame_write_switch" => {
+                let index = v.get("index").and_then(|i| i.as_u64()).unwrap_or(99) as u32;
+                let on = v.get("on").and_then(|o| o.as_bool()).unwrap_or(false);
+                Ok(json!({"ok": true, "hex": to_hex(&frame_write_switch(index, on)?)}))
+            }
+            "frame_write_led" => {
+                let bytes = bytes_arg(&v, "bytes")?;
+                Ok(json!({"ok": true, "hex": to_hex(&frame_write_led(&bytes)?)}))
+            }
+            "frame_write_slot" => {
+                let slot = v.get("slot").and_then(|s| s.as_u64()).unwrap_or(99) as u32;
+                let bytes = bytes_arg(&v, "bytes")?;
+                Ok(json!({"ok": true, "hex": to_hex(&frame_write_stored_slot(slot, &bytes)?)}))
+            }
+            "frame_write_commit" => Ok(json!({"ok": true, "hex": to_hex(&frame_write_commit())})),
+            "frame_write_select" => {
+                let slot = v.get("slot").and_then(|s| s.as_u64()).unwrap_or(99) as u32;
+                Ok(json!({"ok": true, "hex": to_hex(&frame_write_select(slot)?)}))
+            }
+            "check_ack" => {
+                check_write_ack(&bytes_arg(&v, "hex")?)?;
+                Ok(json!({"ok": true}))
+            }
             "parse_reply" => {
                 let r = parse_frame(&bytes_arg(&v, "hex")?)?;
                 Ok(json!({
@@ -656,6 +771,64 @@ mod tests {
         assert_eq!(typed_label("mod_fx", 0), "chorus 1");
         assert_eq!(typed_label("reverb_decay", 43), "room (zona morta)");
         assert_eq!(typed_label("delay_mix", 127), "dual 40");
+    }
+
+    #[test]
+    fn quadros_de_escrita_batem_com_a_fonte() {
+        // Preset da captura de firmware 96 da fonte aberta, com o
+        // ganho em 90 como na sessão de gravar dela.
+        let preset: [u8; 21] = [
+            0x01, 0x00, 0x00, 0x01, 0x0f, 0x04, 0x5a, 0x3c, 0x46, 0x32, 0x32, 0x00, 0x00, 0x00,
+            0x00, 0x05, 0x04, 0x07, 0x43, 0x16, 0x43,
+        ];
+        // Bloco de botões: exemplo trabalhado da fonte aberta.
+        assert_eq!(
+            to_hex(&frame_write_knob_block(&preset).unwrap()),
+            "00592216000004040000100e00000f045a3c4632320000000005040776"
+        );
+        // Slot guardado 1C, índice 2, endereço 2 mais 21 vezes 2.
+        assert_eq!(
+            to_hex(&frame_write_stored_slot(2, &preset).unwrap()),
+            "0059221d0000042c000000150000010000010f045a3c46323200000000050407431643b9"
+        );
+        // Chave do amp desligando, um byte em 0x10000000.
+        assert_eq!(
+            to_hex(&frame_write_switch(0, false).unwrap()),
+            "005922090000040000001001000000ea"
+        );
+        // Seleção do preset 1C e commit: quadros citados na fonte.
+        assert_eq!(
+            to_hex(&frame_write_select(2).unwrap()),
+            "00592209000004020000e00100000117"
+        );
+        assert_eq!(
+            to_hex(&frame_write_commit()),
+            "00592208000004000000f00000000b"
+        );
+    }
+
+    #[test]
+    fn escrita_fora_da_lista_e_recusada() {
+        let preset = Preset::demo().to_bytes();
+        assert!(frame_write_stored_slot(36, &preset).is_err());
+        assert!(frame_write_select(36).is_err());
+        assert!(frame_write_switch(4, true).is_err());
+        let mut bad = preset;
+        bad[6] = 200;
+        assert!(frame_write_stored_slot(0, &bad).is_err());
+        assert!(frame_write_knob_block(&bad).is_err());
+        assert!(frame_write_stored_slot(0, &preset[..20]).is_err());
+    }
+
+    #[test]
+    fn ack_de_escrita_precisa_ser_exato() {
+        assert!(check_write_ack(&WRITE_ACK).is_ok());
+        assert!(check_write_ack(&[0x00, 0x59, 0x00, 0x01, 0x00, 0x00, 0x01, 0xFE]).is_err());
+        assert!(check_write_ack(&[]).is_err());
+        let out = command(r#"{"cmd":"check_ack","hex":"00590001000000ff"}"#);
+        assert!(out.contains("\"ok\":true"), "{out}");
+        let out = command(r#"{"cmd":"frame_write_select","slot":36}"#);
+        assert!(out.contains("\"ok\":false"), "{out}");
     }
 
     #[test]

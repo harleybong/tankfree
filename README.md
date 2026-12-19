@@ -25,14 +25,26 @@ a partir de 600dp, a interface vira a de tablet: trilho lateral
 de navegação, duas colunas na aba Pedal com botões giratórios
 maiores e grades largas nas outras abas, em retrato e paisagem.
 A detecção é pela largura da janela, não pelo modelo. A leitura
-só lê: nome e versão, bloco global, preset atual, cabeçalho e
-os 36 presets guardados um a um, com a imagem inteira só como
+traz nome e versão, bloco global, preset atual, cabeçalho e os
+36 presets guardados um a um, com a imagem inteira só como
 conferência, e foi confirmada no pedal real, firmware 96, com
 preset atual e os 36 batendo com o aparelho. Se os guardados
-fecharem parciais, o preset atual lido continua salvo e a
-grade mostra o que leu, com aviso. Gravar no pedal ainda não
-existe e entra na próxima etapa, com backup automático antes
-e leitura de volta para confirmar.
+fecharem parciais, o preset atual lido continua salvo e a grade
+mostra o que leu, com aviso, e gravar fica bloqueado até os 36
+lerem completos.
+
+Editar conectado muda o som no pedal na hora e marca o preset
+como alterado, com desfazer local. Salvar no pedal, no slot
+atual ou em outro da grade, guarda antes um backup automático
+dos 36 presets na biblioteca, com data, grava um preset por
+vez, lê de volta comparando byte a byte e só então faz o
+commit e seleciona o preset gravado, na sequência provada nas
+fontes abertas. Tocar num preset da grade troca de verdade no
+pedal e relê o preset atual. A biblioteca grava um preset
+guardado num slot do pedal pelo mesmo caminho, restaura um
+backup dos 36 e exporta e importa o arquivo .atkg de 36
+presets, o mesmo formato de compartilhar do app original.
+Firmware, reparo e restauração de fábrica ficam fora sempre.
 
 Sem conta, sem nuvem e sem rastreador. A rede só é usada na
 verificação de atualização pelo GitHub, que baixa o APK e abre o
@@ -47,8 +59,8 @@ Ko-fi: https://ko-fi.com/harleynascimento
 ## Estrutura
 
 - `core/` núcleo Rust: modelo do preset de 21 bytes, quadros de
-  leitura Bluetooth com lista fechada de endereços, validação e
-  formato local de importação e exportação.
+  leitura e escrita Bluetooth com lista fechada de endereços,
+  validação e formato local de importação e exportação.
 - `android-jni/` ponte JNI entre o Kotlin e o núcleo.
 - `android/` app Android em Kotlin.
 - `PROTOCOLO.md` evidências do protocolo e fontes abertas.
@@ -75,7 +87,7 @@ APK sem Gradle, padrão usado neste ambiente:
 
 ```sh
 ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-  ./scripts/build-apk-manual.sh 0.1.3 4
+  ./scripts/build-apk-manual.sh 0.2.0 5
 ```
 
 A chave de assinatura fica fora do repositório, em `.tools/` no

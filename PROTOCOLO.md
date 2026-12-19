@@ -112,23 +112,84 @@ deixa a imagem inteira só como conferência.
   só como conferência. Também entraram prioridade alta de
   conexão, espera de 200 ms depois das notificações e as
   leituras de informação tipo 5 e estado tipo 4 da sequência
-  documentada. Falta confirmar a leitura completa no aparelho.
+  documentada. A leitura completa foi confirmada no pedal real
+  na v0.1.2, com os 36 lidos um a um. A conferência da imagem
+  inteira continua sem responder no pedal dele e é não fatal.
 - Nomes de amp e de cab por posição variam entre revisões do
   manual. O TankFree mostra número de tipo e de slot por enquanto,
   sem nome de modelo.
 - A conversão do byte de tempo do delay para milissegundos não
   está provada. Na demonstração aparece 320 ms como na prévia
   aprovada. Depois da leitura real, o app mostra o valor cru.
-- Escrita de preset, seleção de preset e commit estão descritos
-  nas fontes, mas ficam fora desta etapa por decisão de segurança.
-  Só entram depois da leitura confirmada no pedal real, com
-  backup automático antes, lista de endereços permitidos e
-  leitura de volta para confirmar.
+- A leitura completa foi confirmada no pedal real do Harley na
+  v0.1.2, preset atual e os 36 batendo com o aparelho, e a
+  escrita entrou na v0.2.0 com as evidências abaixo. Falta o
+  teste real dele da gravação, começando por gravar sem mudar
+  nada ou um parâmetro reversível, com o backup guardado.
+
+## Escrita provada nas fontes, v0.2.0
+
+Comando de escrita 0x22, tipo 4, corpo tipo, endereço de 4
+bytes, tamanho de 3 bytes e dados, mesma soma de verificação
+invertida só do corpo. A resposta é um ACK de 8 bytes,
+00 59 00 01 00 00 00 ff, confirmado em duas sessões do openvave
+em firmware 96. Qualquer outra resposta o app original trata
+como recusa e limpa a fila. O TankFree só aceita o ACK exato,
+conferido no núcleo Rust, e não repete escrita persistente por
+conta própria.
+
+Escritas que o núcleo monta, lista fechada, todas com captura
+de pedal real firmware 96 no openvave e corroboração do mapa
+no mefcs-mcp por USB em firmware 098:
+
+- Bloco de botões do preset atual: 14 bytes, preset 4 a 17, em
+  0x10000004. Volátil, é o que o original faz ao mover um
+  botão, sem commit. Exemplo da fonte, ganho 90, batendo byte a
+  byte no teste do núcleo.
+- Chaves de bloco: 1 byte em 0x10000000 mais 0 amp, 1 mod,
+  2 delay ou 3 reverb. Volátil, sem commit.
+- Cor do LED: 3 bytes em 0x10000012. Volátil.
+- Um preset guardado: 21 bytes em 2 mais 21 vezes o slot, slot
+  de 0 a 35. Persistente só com o commit. O openvave gravou,
+  leu de volta igual, manteve depois de desligar e ligar e
+  restaurou pelo backup, em duas sessões.
+- Commit: escrita vazia em 0xF0000000, quadro
+  00 59 22 08 00 00 04 00 00 00 f0 00 00 00 0b, citado nas duas
+  fontes. É o único comando de commit encontrado.
+- Seleção de preset: 1 byte 01 em 0xE0000000 mais o slot.
+  Depois o original espera 100 ms e relê o preset atual. O
+  mefcs-mcp corrobora endereço e valor por USB.
+
+Sequência de salvar do app original, documentada no openvave a
+partir do comportamento dele e repetida nas sessões de gravar
+da fonte aberta: gravar os 21 bytes no slot, esperar 300 ms,
+commit, esperar 100 ms, selecionar o preset. O TankFree soma
+a conferência combinada com o Harley: backup automático dos
+36 antes da primeira escrita, leitura do slot de volta
+comparando byte a byte antes do commit, devolução dos bytes
+originais sem commit se divergir, e leitura do bloco global e
+do preset atual depois de selecionar. Restaurar ou importar
+os 36 grava um preset por vez no mesmo ritmo da leitura, com
+leitura de volta de cada um, commit uma vez no fim e
+conferência final dos 36. A imagem inteira de 758 bytes
+também é escrita provada nas fontes, mas o TankFree prefere um
+por vez, que foi o caminho que funcionou no pedal real dele.
+
+Arquivo dos 36: o .atkg é a imagem de 758 bytes, cabeçalho
+a5 5a mais 36 registros de 21 bytes, idêntica à área guardada,
+provado nas duas fontes. Exportar e importar esse formato
+entrou na v0.2.0, com validação de todos os presets no núcleo
+antes de qualquer gravação.
+
+Fora da lista, nunca montados: apagar 0x21, tipo 6, bloco
+global, preset atual inteiro de uma vez, bypass, loopback,
+modelos de amp e cab, firmware, reparo e restauração de
+fábrica.
 
 ## Trava no código
 
-O núcleo Rust só monta quadros de consulta e de leitura, e a
-leitura só aceita a lista fechada de tipo, endereço e tamanho
-acima. Qualquer outro pedido é recusado antes de chegar ao
-Bluetooth. Não existe comando de escrita no pedal neste código.
+O núcleo Rust só monta quadros de consulta, leitura e escrita
+das listas fechadas acima. Qualquer outro tipo, endereço,
+tamanho, slot ou preset fora da faixa é recusado antes de
+chegar ao Bluetooth. Não existe escrita genérica neste código.
 Firmware, reparo e restauração de fábrica ficam fora sempre.
