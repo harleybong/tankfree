@@ -43,14 +43,23 @@ class BleClient(
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
         private const val SCAN_MS = 12_000L
         private const val REPLY_TIMEOUT_S = 8L
+        private const val PIECE_TIMEOUT_S = 3L
+        private const val IMAGE_TIMEOUT_S = 4L
     }
 
     data class ReadResult(
         val identity: String,
         val global: ByteArray,
         val currentPreset: ByteArray,
-        val bankHex: String,
-    )
+        /** Imagem remontada dos pedaços, só com os 36 lidos. */
+        val bankHex: String?,
+        /** Presets guardados lidos, na ordem, nulo onde falhou. */
+        val storedPresets: List<ByteArray?>,
+        /** Aviso honesto quando a leitura fechou parcial. */
+        val warning: String?,
+    ) {
+        val storedRead: Int get() = storedPresets.count { it != null }
+    }
 
     private val main = Handler(Looper.getMainLooper())
     private var gatt: BluetoothGatt? = null
@@ -63,6 +72,10 @@ class BleClient(
         private set
 
     private val rxBuffer = mutableListOf<Byte>()
+    @Volatile
+    private var rxNotifications = 0
+    @Volatile
+    private var rxBytes = 0
     @Volatile
     private var pendingReply: ByteArray? = null
     @Volatile
@@ -165,8 +178,12 @@ class BleClient(
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 connectedName = g.device.name ?: "Tank-G v2"
-                log("Conectado. Pedindo MTU maior e listando serviços.")
+                log("Conectado. Pedindo MTU maior, prioridade alta e listando serviços.")
                 state("Conectado, listando serviços")
+                // Mesma sequência do app oficial documentada na
+                // fonte aberta: MTU 517 e prioridade alta, para as
+                // notificações da resposta grande não se perderem.
+                g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
                 g.requestMtu(517)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 connectedName = null
@@ -219,8 +236,12 @@ class BleClient(
                     g.writeDescriptor(cccd)
                 }
             }
-            state("Pedal conectado")
-            log("Canal de leitura pronto. Use Testar leitura do pedal quando quiser.")
+            // Espera curta depois de ligar as notificações,
+            // como na sequência documentada da fonte aberta.
+            main.postDelayed({
+                state("Pedal conectado")
+                log("Canal de leitura pronto. Use Testar leitura do pedal quando quiser.")
+            }, 200)
         }
 
         override fun onCharacteristicChanged(
@@ -253,6 +274,8 @@ class BleClient(
     }
 
     private fun onNotify(value: ByteArray) {
+        rxNotifications += 1
+        rxBytes += value.size
         synchronized(rxBuffer) {
             rxBuffer.addAll(value.toList())
             while (rxBuffer.size >= 6) {
@@ -270,10 +293,16 @@ class BleClient(
     }
 
     @SuppressLint("MissingPermission")
-    private fun sendAndWait(frame: ByteArray, what: String): ByteArray {
+    private fun sendAndWait(
+        frame: ByteArray,
+        what: String,
+        timeoutS: Long = REPLY_TIMEOUT_S,
+    ): ByteArray {
         val g = gatt ?: throw IllegalStateException("sem conexão Bluetooth")
         val ch = writeChar ?: throw IllegalStateException("canal ae41 não encontrado")
         synchronized(rxBuffer) { rxBuffer.clear() }
+        rxNotifications = 0
+        rxBytes = 0
         pendingReply = null
         val latch = CountDownLatch(1)
         pendingLatch = latch
@@ -291,9 +320,31 @@ class BleClient(
             g.writeCharacteristic(ch)
         }
         if (!ok) throw IllegalStateException("não consegui enviar o pedido de $what")
-        if (!latch.await(REPLY_TIMEOUT_S, TimeUnit.SECONDS)) {
-            throw IllegalStateException("o pedal não respondeu ao pedido de $what")
+        if (!latch.await(timeoutS, TimeUnit.SECONDS)) {
+            val esperado = synchronized(rxBuffer) {
+                if (rxBuffer.size >= 6) {
+                    6 + ((rxBuffer[3].toInt() and 0xFF) or
+                        ((rxBuffer[4].toInt() and 0xFF) shl 8) or
+                        ((rxBuffer[5].toInt() and 0xFF) shl 16)) + 1
+                } else {
+                    -1
+                }
+            }
+            val detalhe = if (esperado > 0) {
+                "chegaram $rxBytes de $esperado bytes em " +
+                    "$rxNotifications notificações"
+            } else {
+                "chegaram $rxBytes bytes em $rxNotifications notificações"
+            }
+            log("Sem resposta completa de $what: $detalhe.")
+            throw IllegalStateException(
+                "o pedal não respondeu ao pedido de $what ($detalhe)",
+            )
         }
+        log(
+            "Resposta de $what: $rxBytes bytes em " +
+                "$rxNotifications notificações.",
+        )
         return pendingReply
             ?: throw IllegalStateException("resposta vazia no pedido de $what")
     }
@@ -306,7 +357,13 @@ class BleClient(
         return hexToBytes(out.getString("hex"))
     }
 
-    private fun readBody(tipo: Int, addr: Long, len: Int, what: String): ByteArray {
+    private fun readBody(
+        tipo: Int,
+        addr: Long,
+        len: Int,
+        what: String,
+        timeoutS: Long = REPLY_TIMEOUT_S,
+    ): ByteArray {
         val frame = frameFromRust(
             JSONObject()
                 .put("cmd", "frame_read")
@@ -315,7 +372,7 @@ class BleClient(
                 .put("len", len),
         )
         log("Pedindo $what.")
-        val reply = sendAndWait(frame, what)
+        val reply = sendAndWait(frame, what, timeoutS)
         val parsed = RustCore.command(
             JSONObject().put("cmd", "parse_reply").put("hex", bytesToHex(reply)),
         )
@@ -333,8 +390,11 @@ class BleClient(
 
     /**
      * Prova de leitura, só com comandos de consulta e leitura:
-     * nome e versão, bloco global, preset atual e a imagem dos
-     * 36 presets guardados. Roda em fio de fundo.
+     * nome e versão, blocos de informação e global, preset
+     * atual, cabeçalho e os 36 presets guardados um a um, com a
+     * imagem inteira só como conferência. Leitura parcial dos
+     * guardados não descarta o preset atual já lido. Roda em
+     * fio de fundo.
      */
     fun testRead(onDone: (Result<ReadResult>) -> Unit) {
         Thread {
@@ -359,23 +419,133 @@ class BleClient(
                     Charsets.US_ASCII,
                 ).trim { it.code == 0 || it.isWhitespace() }
                 log("Pedal respondeu: $identity")
+                // Sequência de conexão documentada na fonte
+                // aberta, sem travar a leitura se um bloco de
+                // informação não responder.
+                try {
+                    readBody(5, 0xD000_0000L, 32, "bloco de informações")
+                } catch (e: Exception) {
+                    log("Bloco de informações não respondeu, seguindo: ${e.message}")
+                }
                 val global = readBody(4, 0x2000_0000L, 4, "bloco global")
                 val current = readBody(4, 0x1000_0000L, 21, "preset atual")
-                val bank = readBody(4, 0L, 758, "imagem dos 36 presets")
-                val decoded = RustCore.command(
-                    JSONObject().put("cmd", "decode_bank")
-                        .put("hex", bytesToHex(bank)),
-                )
-                if (!decoded.optBoolean("ok")) {
-                    throw IllegalStateException(
-                        "imagem dos presets inválida: ${decoded.optString("error")}",
-                    )
+                try {
+                    readBody(4, 0xD000_0000L, 1, "byte de estado")
+                } catch (e: Exception) {
+                    log("Byte de estado não respondeu, seguindo: ${e.message}")
                 }
-                log("Leitura completa: 36 presets recebidos e conferidos.")
+                // Os 36 guardados um a um, como o backup da fonte
+                // aberta. A v0.1.1 dependia só da imagem inteira,
+                // uma resposta de 773 bytes em várias
+                // notificações, e foi nela que o pedal real parou.
+                val stored = MutableList<ByteArray?>(36) { null }
+                var header: ByteArray? = null
+                var stoppedAt = -1
+                var consecutiveFailures = 0
+                try {
+                    header = readBody(4, 0L, 2, "cabeçalho da imagem guardada", PIECE_TIMEOUT_S)
+                } catch (e: Exception) {
+                    log("Cabeçalho não respondeu, seguindo aos presets: ${e.message}")
+                }
+                for (i in 0 until 36) {
+                    var lastError: Exception? = null
+                    for (attempt in 1..2) {
+                        try {
+                            stored[i] = readBody(
+                                4,
+                                2L + 21L * i,
+                                21,
+                                "preset guardado ${i + 1} de 36",
+                                PIECE_TIMEOUT_S,
+                            )
+                            lastError = null
+                            break
+                        } catch (e: Exception) {
+                            lastError = e
+                            if (attempt == 1) Thread.sleep(300)
+                        }
+                    }
+                    if (stored[i] == null) {
+                        consecutiveFailures += 1
+                        log(
+                            "Preset guardado ${i + 1} de 36 não leu: " +
+                                "${lastError?.message}",
+                        )
+                        if (consecutiveFailures >= 3) {
+                            stoppedAt = i + 1
+                            log(
+                                "Parando a leitura dos guardados no " +
+                                    "preset ${i + 1} de 36, depois de " +
+                                    "três falhas seguidas.",
+                            )
+                            break
+                        }
+                    } else {
+                        consecutiveFailures = 0
+                    }
+                    Thread.sleep(20)
+                }
+                val readCount = stored.count { it != null }
+                var bankHex: String? = null
+                var warning: String? = null
+                if (readCount == 36 && header != null) {
+                    val pieces = org.json.JSONArray()
+                    stored.forEach { pieces.put(bytesToHex(it!!)) }
+                    val assembled = RustCore.command(
+                        JSONObject().put("cmd", "assemble_bank")
+                            .put("header_hex", bytesToHex(header))
+                            .put("presets_hex", pieces),
+                    )
+                    if (assembled.optBoolean("ok")) {
+                        bankHex = assembled.getString("bank_hex")
+                        log("Imagem remontada dos 36 presets lidos um a um.")
+                        // Conferência com a imagem inteira, como no
+                        // backup da fonte. Se ela não responder, os
+                        // pedaços lidos continuam valendo.
+                        try {
+                            val image = readBody(
+                                4, 0L, 758,
+                                "imagem dos 36 presets para conferência",
+                                IMAGE_TIMEOUT_S,
+                            )
+                            if (bytesToHex(image) == bankHex) {
+                                log("Imagem inteira confere com os pedaços lidos.")
+                            } else {
+                                warning = "a imagem inteira divergiu dos " +
+                                    "presets lidos um a um, valem os pedaços"
+                                log("Aviso: $warning.")
+                            }
+                        } catch (e: Exception) {
+                            warning = "a conferência da imagem inteira " +
+                                "não respondeu, valem os 36 presets " +
+                                "lidos um a um"
+                            log("Aviso: $warning. ${e.message}")
+                        }
+                    } else {
+                        warning = "não consegui remontar a imagem: " +
+                            assembled.optString("error")
+                        log("Aviso: $warning")
+                    }
+                } else {
+                    warning = "leitura parcial dos guardados: " +
+                        "$readCount de 36 presets" +
+                        if (stoppedAt > 0) {
+                            ", parou no preset $stoppedAt de 36"
+                        } else {
+                            ""
+                        }
+                    log("Aviso: $warning. O preset atual lido continua salvo.")
+                }
+                if (bankHex != null && warning == null) {
+                    log("Leitura completa: 36 presets recebidos e conferidos.")
+                }
                 main.post {
                     onDone(
                         Result.success(
-                            ReadResult(identity, global, current, bytesToHex(bank)),
+                            ReadResult(
+                                identity, global, current,
+                                bankHex, stored, warning,
+                            ),
                         ),
                     )
                 }

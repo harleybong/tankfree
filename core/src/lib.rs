@@ -225,6 +225,7 @@ fn read_allowed(tipo: u8, addr: u32, len: u32) -> bool {
         (4, 0x2000_0000, 4) => true,   // bloco global: banco, slot, modo
         (4, 0x1000_0000, 21) => true,  // preset atual
         (4, 0xD000_0000, 1) => true,   // byte de estado
+        (4, 0x0000_0000, 2) => true,   // cabeçalho da imagem guardada
         (4, 0x0000_0000, 758) => true, // imagem dos 36 presets guardados
         (4, a, 21) if a >= 2 && (a - 2) % 21 == 0 && (a - 2) / 21 < 36 => true,
         _ => false,
@@ -329,6 +330,28 @@ pub fn decode_bank(bytes: &[u8]) -> Result<Vec<Preset>, String> {
     for i in 0..PRESET_COUNT {
         let start = 2 + i * PRESET_LEN;
         out.push(Preset::from_bytes(&bytes[start..start + PRESET_LEN])?);
+    }
+    Ok(out)
+}
+
+/// Remonta a imagem guardada a partir do cabeçalho e dos 36
+/// presets lidos um a um, o caminho do backup da fonte aberta.
+/// A leitura em pedaços evita depender de uma única resposta de
+/// 773 bytes partida em várias notificações Bluetooth.
+pub fn assemble_bank(header: &[u8], presets: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+    if header != [0xA5, 0x5A] {
+        return Err("cabeçalho da imagem guardada inesperado".into());
+    }
+    if presets.len() != PRESET_COUNT {
+        return Err(format!(
+            "remontagem precisa de {PRESET_COUNT} presets, vieram {}",
+            presets.len()
+        ));
+    }
+    let mut out = Vec::with_capacity(BANK_LEN);
+    out.extend_from_slice(header);
+    for preset in presets {
+        out.extend_from_slice(&Preset::from_bytes(preset)?.to_bytes());
     }
     Ok(out)
 }
@@ -456,6 +479,21 @@ pub fn command(input: &str) -> String {
                     "body": r.body,
                 }))
             }
+            "assemble_bank" => {
+                let header = bytes_arg(&v, "header_hex")?;
+                let arr = v
+                    .get("presets_hex")
+                    .and_then(|x| x.as_array())
+                    .ok_or("faltou presets_hex")?;
+                let mut pieces = Vec::with_capacity(arr.len());
+                for item in arr {
+                    pieces.push(from_hex(item.as_str().ok_or("preset em hex inválido")?)?);
+                }
+                let image = assemble_bank(&header, &pieces)?;
+                let presets = decode_bank(&image)?;
+                let list: Vec<Value> = presets.iter().map(preset_json).collect();
+                Ok(json!({"ok": true, "bank_hex": to_hex(&image), "presets": list}))
+            }
             "decode_bank" => {
                 let presets = decode_bank(&bytes_arg(&v, "hex")?)?;
                 let list: Vec<Value> = presets.iter().map(preset_json).collect();
@@ -545,6 +583,62 @@ mod tests {
         assert_eq!(decode_bank(&img).unwrap().len(), 36);
         img[0] = 0;
         assert!(decode_bank(&img).is_err());
+    }
+
+    #[test]
+    fn quadros_da_leitura_em_pedacos_batem_com_a_fonte() {
+        // Cabeçalho, primeiro e último preset guardado e imagem
+        // inteira: mesmos endereços e tamanhos do backup aberto.
+        assert_eq!(
+            to_hex(&frame_read(4, 0, 2).unwrap()),
+            "0059230800000400000000020000f9"
+        );
+        assert_eq!(
+            to_hex(&frame_read(4, 2, 21).unwrap()),
+            "0059230800000402000000150000e4"
+        );
+        assert_eq!(
+            to_hex(&frame_read(4, 2 + 21 * 35, 21).unwrap()),
+            "00592308000004e102000015000003"
+        );
+        // Pedido da imagem inteira citado na fonte aberta.
+        assert_eq!(
+            to_hex(&frame_read(4, 0, 758).unwrap()),
+            "0059230800000400000000f6020003"
+        );
+    }
+
+    #[test]
+    fn remontagem_em_pedacos_iguala_a_imagem() {
+        let pieces: Vec<Vec<u8>> = (0..36)
+            .map(|_| Preset::demo().to_bytes().to_vec())
+            .collect();
+        let image = assemble_bank(&[0xA5, 0x5A], &pieces).unwrap();
+        assert_eq!(image.len(), BANK_LEN);
+        assert_eq!(decode_bank(&image).unwrap().len(), 36);
+        assert!(assemble_bank(&[0, 0], &pieces).is_err());
+        assert!(assemble_bank(&[0xA5, 0x5A], &pieces[..35]).is_err());
+    }
+
+    #[test]
+    fn remontagem_da_resposta_grande_em_notificacoes() {
+        // Resposta de 773 bytes da imagem, partida como no pedal
+        // real da fonte (182 bytes) e no MTU mínimo (20 bytes).
+        let mut body = vec![4u8];
+        body.extend_from_slice(&0u32.to_le_bytes());
+        body.extend_from_slice(&758u32.to_le_bytes()[..3]);
+        body.extend_from_slice(&vec![0xA5u8; 758]);
+        let wire = frame(CMD_READ, &body);
+        assert_eq!(wire.len(), 773);
+        for chunk in [182usize, 20] {
+            let mut r = Reassembler::new();
+            let mut out = Vec::new();
+            for piece in wire.chunks(chunk) {
+                out.extend(r.feed(piece).unwrap());
+            }
+            assert_eq!(out.len(), 1);
+            assert_eq!(out[0].body.len(), 766);
+        }
     }
 
     #[test]

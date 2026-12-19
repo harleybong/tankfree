@@ -1,10 +1,41 @@
 # Protocolo do Tank-G v2: evidências
 
 Notas de interoperabilidade do TankFree, reimplementadas do zero.
-Nenhum código de terceiros foi copiado. Nenhum material do app
-oficial foi usado: as fontes abertas abaixo já provam a leitura
-por Bluetooth, então não foi preciso decompilar o original nesta
-etapa, mesmo com autorização para isso.
+Nenhum código de terceiros foi copiado e nenhum material do app
+oficial foi redistribuído.
+
+Ordem de fontes, decisão do Harley em 19/12/2026 para este e os
+próximos comandos, principalmente escrita: primeiro o
+comportamento do app original M-EFCS como referência principal
+do protocolo, inspecionado só na parte Bluetooth e protocolo
+quando preciso, com autorização dele; depois as fontes abertas
+como corroboração e capturas de pedal real; o código é sempre
+nosso, reimplementado a partir dos fatos do protocolo. Copiar
+código ou assets do original, nunca. Firmware, reparo e
+restauração de fábrica continuam fora sempre.
+
+Comportamento do original já documentado a partir da análise do
+app oficial e dos registros dele na fonte aberta openvave,
+conferido nesta correção: conectar, pedir MTU 517 com MTU
+efetivo 247 relatado, pedir prioridade alta de conexão,
+descobrir serviços, ligar notificações na ae42 e esperar cerca
+de 200 ms; consulta de nome e versão com até 3 tentativas;
+ler informações tipo 5 em 0xD0000000 com 32 bytes, bloco
+global, preset atual e byte de estado tipo 4 em 0xD0000000;
+fila estrita de pedido e resposta, um comando por vez, e
+consulta periódica do bloco global a cada cerca de 1 segundo
+ocioso, que o TankFree não faz. Para os 36 guardados, o
+exportar tudo do original lê a imagem inteira num pedido só,
+tipo 4, endereço 0, 758 bytes, com divisão de leitura em
+pedaços de no máximo 1015 bytes, ou seja um pedido só; ao
+trocar dois presets ele lê cada um sozinho em 2 mais 21 vezes i.
+A resposta da imagem tem 773 bytes e atravessa várias
+notificações, remontada pelo campo de tamanho. Foi exatamente
+essa resposta grande que não fechou no pedal real do Harley na
+v0.1.1, mesmo com o pedido byte a byte igual ao documentado,
+por isso a v0.1.2 lê cabeçalho e os 36 um a um primeiro, como
+o backup da fonte aberta e a leitura individual do original, e
+deixa a imagem inteira só como conferência.
 
 ## Fontes abertas
 
@@ -49,9 +80,12 @@ etapa, mesmo com autorização para isso.
 - Endereços de leitura usados nesta etapa, todos confirmados:
   bloco global tipo 4 em 0x20000000 com 4 bytes (banco navegado,
   banco carregado, slot e modo, base zero), preset atual tipo 4
-  em 0x10000000 com 21 bytes, imagem dos 36 presets guardados
-  tipo 4 em 0x00000000 com 758 bytes (cabeçalho a5 5a mais 36
-  registros de 21 bytes, preset i em 2 mais 21 vezes i).
+  em 0x10000000 com 21 bytes, cabeçalho tipo 4 em 0x00000000
+  com 2 bytes, cada preset guardado tipo 4 em 2 mais 21 vezes i
+  com 21 bytes, imagem dos 36 presets guardados tipo 4 em
+  0x00000000 com 758 bytes (cabeçalho a5 5a mais 36 registros
+  de 21 bytes), bloco de informações tipo 5 em 0xD0000000 com
+  32 bytes e byte de estado tipo 4 em 0xD0000000 com 1 byte.
 - Registro do preset, 21 bytes: liga e desliga de amp, mod, delay
   e reverb; gate; tipo de amp de 0 a 8; ganho, agudo, médio,
   grave e volume de 0 a 127; mod fx e velocidade; delay mix e
@@ -66,10 +100,19 @@ etapa, mesmo com autorização para isso.
 
 ## O que é hipótese ou falta provar
 
-- O firmware do pedal de teste ainda não foi lido. As fontes
-  provam leitura em firmware 96 por Bluetooth e em 098 por USB.
-  Se o dele for outro, a leitura precisa ser confirmada no
-  aparelho dele antes de qualquer escrita.
+- Firmware do pedal do Harley confirmado no teste real de
+  19/12/2026: a consulta respondeu TANK-Gv2_096, o mesmo
+  firmware 96 das capturas do openvave. Nome e versão, bloco
+  global e preset atual leram. A imagem inteira dos 36 presets,
+  uma resposta de 773 bytes em várias notificações, não fechou
+  na v0.1.1, que dependia só dela. O pedido da imagem é byte a
+  byte o da fonte, então a correção da v0.1.2 segue o backup do
+  openvave: cabeçalho de 2 bytes e os 36 presets um a um em
+  2 mais 21 vezes i, remontados no núcleo, com a imagem inteira
+  só como conferência. Também entraram prioridade alta de
+  conexão, espera de 200 ms depois das notificações e as
+  leituras de informação tipo 5 e estado tipo 4 da sequência
+  documentada. Falta confirmar a leitura completa no aparelho.
 - Nomes de amp e de cab por posição variam entre revisões do
   manual. O TankFree mostra número de tipo e de slot por enquanto,
   sem nome de modelo.

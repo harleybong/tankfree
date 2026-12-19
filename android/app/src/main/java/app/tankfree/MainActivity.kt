@@ -102,7 +102,8 @@ class MainActivity : Activity() {
     private var presetName = ""
     private var slotIndex = 6
     private var presetBytes = IntArray(21)
-    private var bankPresets: List<IntArray>? = null
+    private var bankPresets: List<IntArray?>? = null
+    private var bankWarning: String? = null
     private var identity = ""
     private var bleState = "Desconectado"
     private var lastReadAt = 0L
@@ -201,6 +202,7 @@ class MainActivity : Activity() {
         presetName = "Limpo de demonstração"
         slotIndex = 6
         bankPresets = null
+        bankWarning = null
         source = Source.DEMO
         goTab("Pedal")
     }
@@ -1186,9 +1188,10 @@ class MainActivity : Activity() {
 
     private fun selectSlot(i: Int) {
         val bank = bankPresets
-        if (bank != null && i < bank.size) {
+        val chosen = bank?.getOrNull(i)
+        if (chosen != null) {
             slotIndex = i
-            presetBytes = bank[i].copyOf()
+            presetBytes = chosen.copyOf()
             presetName = "Preset %02d do pedal".format(i + 1)
             source = Source.PEDAL
         } else if (demo) {
@@ -1222,6 +1225,10 @@ class MainActivity : Activity() {
         column.addView(
             text(
                 when {
+                    bankPresets != null && bankWarning != null ->
+                        "Leitura parcial: ${bankPresets!!.count { it != null }} de 36 " +
+                            "presets lidos do pedal. Os apagados não responderam. " +
+                            "Toque num lido para abrir na aba Pedal."
                     bankPresets != null ->
                         "Os 36 presets lidos do pedal. Toque para abrir na aba Pedal."
                     demo ->
@@ -1242,18 +1249,27 @@ class MainActivity : Activity() {
         }
         for (i in 0 until 36) {
             val on = i == slotIndex && (bankPresets != null || demo)
-            val bankLetter = 'A' + (i / 4)
+            val bankLetter = 'A' + (i % 4)
+            val missing = bankPresets != null && bankPresets!![i] == null
             val slot = text(
                 "%d%s".format(i / 4 + 1, bankLetter),
                 if (wide()) 17f else 14f,
-                if (on) Color.WHITE else paper,
+                if (on) Color.WHITE else if (missing) muted else paper,
                 bold = true,
             ).apply {
                 gravity = Gravity.CENTER
                 background = rounded(if (on) red else blockBg, 14, if (on) null else altStroke)
                 setPadding(0, if (wide()) dp(18) else dp(12), 0, if (wide()) dp(18) else dp(12))
+                alpha = if (missing) 0.45f else 1f
                 setOnClickListener {
-                    if (bankPresets != null || demo) {
+                    if (missing) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Este preset não respondeu na leitura. " +
+                                "Teste a leitura de novo em Ajustes.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    } else if (bankPresets != null || demo) {
                         selectSlot(i)
                         goTab("Pedal")
                     } else {
@@ -1700,31 +1716,51 @@ class MainActivity : Activity() {
                     read.currentPreset[it].toInt() and 0xFF
                 }
                 presetName = "Preset %02d do pedal".format(slotIndex + 1)
+                // Salva já o preset atual lido. Se os guardados
+                // fecharem parciais, ele continua como último
+                // preset lido, sem descartar o que já leu.
                 saveLastRead()
-                val decoded = RustCore.command(
-                    JSONObject().put("cmd", "decode_bank").put("hex", read.bankHex),
-                )
-                if (decoded.optBoolean("ok")) {
-                    val arr = decoded.getJSONArray("presets")
-                    bankPresets = (0 until arr.length()).map {
-                        jsonBytes(arr.getJSONObject(it).getJSONArray("bytes"))
+                bankWarning = read.warning
+                bankPresets = read.storedPresets.map { piece ->
+                    piece?.let { bytes ->
+                        IntArray(bytes.size) { bytes[it].toInt() and 0xFF }
                     }
                 }
-                // Backup local da leitura, para a etapa de escrita
-                // partir de uma cópia conferida.
-                try {
-                    val dir = File(filesDir, "backups").apply { mkdirs() }
-                    File(dir, "leitura-${System.currentTimeMillis()}.hex")
-                        .writeText(read.bankHex)
-                } catch (_: Exception) {
+                if (read.bankHex != null) {
+                    // Backup local da leitura completa, para a
+                    // etapa de escrita partir de uma cópia
+                    // conferida.
+                    try {
+                        val dir = File(filesDir, "backups").apply { mkdirs() }
+                        File(dir, "leitura-${System.currentTimeMillis()}.hex")
+                            .writeText(read.bankHex)
+                    } catch (_: Exception) {
+                    }
                 }
                 bleState = "Pedal conectado"
-                Toast.makeText(
-                    this,
-                    "Leitura confirmada: ${read.identity}, 36 presets recebidos.",
-                    Toast.LENGTH_LONG,
-                ).show()
-                goTab("Pedal")
+                if (read.warning != null) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Leitura parcial, preset atual salvo")
+                        .setMessage(
+                            "${read.identity} respondeu e o preset " +
+                                "atual foi lido e salvo neste aparelho. " +
+                                "Aviso: ${read.warning}. Nada foi " +
+                                "escrito no pedal. O diagnóstico em " +
+                                "Ajustes mostra bytes, notificações e " +
+                                "onde parou.",
+                        )
+                        .setPositiveButton("Entendi", null)
+                        .show()
+                    render()
+                } else {
+                    Toast.makeText(
+                        this,
+                        "Leitura confirmada: ${read.identity}, " +
+                            "36 presets recebidos.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    goTab("Pedal")
+                }
             }.onFailure { e ->
                 bleState = "Falha na leitura"
                 AlertDialog.Builder(this)

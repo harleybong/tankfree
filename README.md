@@ -20,8 +20,10 @@ a partir de 600dp, a interface vira a de tablet: trilho lateral
 de navegação, duas colunas na aba Pedal com botões giratórios
 maiores e grades largas nas outras abas, em retrato e paisagem.
 A detecção é pela largura da janela, não pelo modelo. O teste só lê:
-nome e versão, bloco global, preset atual e os 36 presets
-guardados. Gravar no pedal ainda não existe e só entra depois da
+nome e versão, bloco global, preset atual, cabeçalho e os 36
+presets guardados um a um, com a imagem inteira só como
+conferência. Se os guardados fecharem parciais, o preset atual
+lido continua salvo e a grade mostra o que leu, com aviso. Gravar no pedal ainda não existe e só entra depois da
 leitura confirmada no aparelho real, com backup automático antes
 e leitura de volta para confirmar.
 
@@ -66,7 +68,7 @@ APK sem Gradle, padrão usado neste ambiente:
 
 ```sh
 ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-  ./scripts/build-apk-manual.sh 0.1.1 2
+  ./scripts/build-apk-manual.sh 0.1.2 3
 ```
 
 A chave de assinatura fica fora do repositório, em `.tools/` no
