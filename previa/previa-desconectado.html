@@ -1,0 +1,50 @@
+<style>
+*{box-sizing:border-box;font-family:system-ui,sans-serif}.wrap{background:var(--hatch-widget-bg);padding:14px}
+.phone{max-width:380px;margin:auto;background:radial-gradient(120% 90% at 50% 0%,#4a1620 0%,#241016 55%,#160a0e 100%);color:#fff7ed;border-radius:34px;padding:20px 20px 16px;box-shadow:0 18px 42px rgba(0,0,0,.4)}
+.top{display:flex;justify-content:space-between;align-items:center}.logo{font-size:23px;font-weight:900;letter-spacing:-.03em}.logo span{color:#fbbf24}.pill{border:1px solid rgba(255,247,237,.3);color:#e7d8c9;background:rgba(255,247,237,.07);padding:6px 10px;border-radius:999px;font-size:11px;font-weight:700}
+.toggle{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:16px 0 0;background:rgba(255,247,237,.07);border-radius:999px;padding:4px}
+.toggle button{border:0;border-radius:999px;padding:8px 4px;font-weight:800;font-size:12px;background:transparent;color:#cbb9a8;cursor:pointer}
+.toggle button.on{background:#f59e0b;color:#2b1600}
+.card{margin:16px 0;background:linear-gradient(135deg,rgba(251,191,36,.16),rgba(255,255,255,.04));border:1px solid rgba(255,247,237,.16);border-radius:24px;padding:20px;text-align:center}
+.card small{color:#fcd34d;letter-spacing:.16em;font-size:11px;font-weight:800}.card h1{margin:8px 0;font-size:27px;line-height:1.1}.card p{margin:0;color:#e7d8c9;font-size:13px;line-height:1.5}
+.pedal{width:120px;height:74px;margin:4px auto 14px;border-radius:16px;background:linear-gradient(160deg,#3a1a22,#241016);border:1px solid rgba(251,191,36,.35);position:relative;opacity:.85}
+.pedal:before,.pedal:after{content:"";position:absolute;bottom:12px;width:20px;height:20px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fde68a,#92400e)}
+.pedal:before{left:18px}.pedal:after{right:18px}
+.led{position:absolute;top:12px;left:50%;transform:translateX(-50%);width:9px;height:9px;border-radius:50%;background:rgba(255,247,237,.25)}
+.btn{width:100%;border:0;border-radius:16px;padding:15px;font-weight:850;font-size:15px;background:#fbbf24;color:#2b1600;margin-top:16px;cursor:pointer}
+.alt{width:100%;border:1px solid rgba(255,247,237,.2);border-radius:16px;padding:13px;font-weight:800;background:rgba(255,247,237,.07);color:#fff7ed;margin-top:9px;cursor:pointer}
+.chain{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;opacity:.45;filter:saturate(.4)}
+.block{background:rgba(255,247,237,.07);border:1px solid rgba(255,247,237,.13);border-radius:20px;padding:12px;text-align:center}.block b{display:block;font-size:12px;letter-spacing:.08em}.block span{font-size:11px;color:#fcd34d}
+.knob{width:44px;height:44px;margin:10px auto 2px;border-radius:50%;background:conic-gradient(#f59e0b 0 62%,rgba(255,247,237,.16) 62% 100%);position:relative}.knob:after{content:"";position:absolute;inset:8px;border-radius:50%;background:#2b1218}
+.note{max-width:380px;margin:12px auto 0;color:var(--hatch-widget-muted);font-size:13px;line-height:1.45}
+.bar{margin-top:18px;background:rgba(43,18,24,.88);border:1px solid rgba(251,191,36,.35);border-radius:999px;padding:7px;display:grid;grid-template-columns:repeat(4,1fr);box-shadow:0 12px 28px rgba(0,0,0,.45)}
+.bar div{text-align:center;font-size:11px;font-weight:800;color:#cbb9a8;padding:8px 0;border-radius:999px}
+.bar .on{background:#f59e0b;color:#2b1600}
+.hidden{display:none}
+</style><div class="wrap"><div class="phone">
+<div class="top"><div class="logo">Tank<span>Free</span></div><div class="pill">Desconectado</div></div>
+<div class="toggle"><button id="b1" class="on" onclick="show(1)">Nunca conectou</button><button id="b2" onclick="show(2)">Já conectou antes</button></div>
+
+<div id="s1">
+<div class="card"><div class="pedal"><div class="led"></div></div><small>SEM PEDAL</small><h1>Nenhum pedal conectado</h1><p>Ligue o Tank-G v2, feche o app oficial e toque em procurar. A biblioteca continua funcionando sem o pedal.</p>
+<button class="btn">Procurar o Tank-G v2</button><button class="alt">Abrir a biblioteca</button></div>
+</div>
+
+<div id="s2" class="hidden">
+<div class="card"><small>ÚLTIMO PRESET LIDO · ONTEM</small><h1>Limpo de palco</h1><p>Preset 07, banco B, lido do seu pedal. É memória, não o estado atual. Salvar no pedal só depois de reconectar.</p>
+<button class="btn">Reconectar no Tank-G v2</button><button class="alt">Editar cópia na biblioteca</button></div>
+<div class="chain">
+<div class="block"><b>GATE</b><span>suave</span><div class="knob"></div></div>
+<div class="block"><b>AMP</b><span>clean 03</span><div class="knob"></div></div>
+<div class="block"><b>CAB IR</b><span>slot 02</span><div class="knob"></div></div>
+<div class="block"><b>MOD</b><span>chorus</span><div class="knob"></div></div>
+<div class="block"><b>DELAY</b><span>320 ms</span><div class="knob"></div></div>
+<div class="block"><b>REVERB</b><span>sala</span><div class="knob"></div></div>
+</div>
+</div>
+
+<div class="bar"><div class="on">Pedal</div><div>Presets</div><div>Biblioteca</div><div>Ajustes</div></div>
+</div><p class="note">Toque nos dois estados acima para comparar. Sem leitura anterior, nenhum preset inventado. Com leitura anterior, o último preset real aparece apagado e marcado como memória.</p></div>
+<script>
+function show(n){document.getElementById('s1').classList.toggle('hidden',n!==1);document.getElementById('s2').classList.toggle('hidden',n!==2);document.getElementById('b1').classList.toggle('on',n===1);document.getElementById('b2').classList.toggle('on',n===2)}
+</script>

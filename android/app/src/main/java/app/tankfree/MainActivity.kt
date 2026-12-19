@@ -35,17 +35,25 @@ import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * TankFree, editor do Tank-G v2 em português.
  *
- * A tela segue a prévia aprovada: vinho de palco com âmbar, cartão
- * do preset, cadeia em seis blocos com botões giratórios, grade de
- * presets e abas Pedal, Presets, Biblioteca e Ajustes.
+ * A tela segue a prévia aprovada: preto profundo com vermelho de
+ * pedal de distorção, cartão do preset, cadeia em seis blocos com
+ * botões giratórios, grade de presets e abas Pedal, Presets,
+ * Biblioteca e Ajustes.
  *
- * Nesta etapa o app abre em demonstração, claramente marcada, e a
- * leitura real do pedal acontece pelo botão de teste em Ajustes,
- * só com comandos de leitura. Gravar no pedal ainda não existe.
+ * Sem pedal conectado e sem leitura anterior, a tela inicial é o
+ * cartão honesto de conexão, sem preset inventado. Com leitura
+ * anterior salva, mostra o último preset lido marcado como
+ * memória. A demonstração só abre por botão explícito em Ajustes.
+ * A leitura real do pedal acontece pelo botão de teste em
+ * Ajustes, só com comandos de leitura. Gravar no pedal ainda
+ * não existe.
  *
  * Em janela larga, a partir de 600dp de largura, a mesma identidade
  * vira interface de tablet: trilho lateral de navegação, duas
@@ -53,32 +61,51 @@ import java.io.File
  * é pela largura da janela, não pelo modelo, então vale para
  * qualquer tablet e para janela dividida, sem travar orientação.
  *
- * No celular a navegação é uma barra flutuante: pílula de vidro
- * fosco vinho, solta das bordas e de baixo, com sombra, ícone e
- * nome em cada aba e a ativa em âmbar. O conteúdo ganha respiro
- * embaixo para nada ficar escondido atrás da barra.
+ * No celular a navegação é uma barra flutuante: pílula preta de
+ * vidro fosco, solta das bordas e de baixo, com sombra, borda
+ * vermelha discreta, ícone e nome em cada aba e a ativa em
+ * vermelho. O conteúdo ganha respiro embaixo para nada ficar
+ * escondido atrás da barra.
  */
 class MainActivity : Activity() {
 
-    private val cream = Color.parseColor("#FFF7ED")
-    private val amber = Color.parseColor("#F59E0B")
-    private val amberLight = Color.parseColor("#FBBF24")
-    private val amberPale = Color.parseColor("#FDE68A")
-    private val amberSoft = Color.parseColor("#FCD34D")
-    private val muted = Color.parseColor("#CBB9A8")
-    private val cardLine = Color.argb(38, 255, 247, 237)
-    private val blockBg = Color.argb(18, 255, 247, 237)
+    // Identidade preto e vermelho da prévia aprovada, em dois
+    // modos escuros escolhidos nos Ajustes: escuro normal, com
+    // brilho radial e cartões levantados, e preto OLED, com
+    // fundo preto puro e tudo só no contorno.
+    private var oled = false
+    private val paper = Color.parseColor("#FFF5F5")
+    private val red = Color.parseColor("#E63946")
+    private val redSoft = Color.parseColor("#FF8A94")
+    private val redPale = Color.parseColor("#FFB3BA")
+    private val muted: Int
+        get() = if (oled) Color.argb(158, 255, 255, 255) else Color.parseColor("#A79CA0")
+    private val subText: Int
+        get() = if (oled) Color.argb(199, 255, 255, 255) else Color.parseColor("#D8C9CC")
+    private val cardLine: Int
+        get() = if (oled) Color.argb(41, 255, 255, 255) else Color.argb(36, 255, 245, 245)
+    private val blockBg: Int
+        get() = if (oled) Color.BLACK else Color.argb(15, 255, 245, 245)
+    private val altBg: Int
+        get() = if (oled) Color.BLACK else Color.argb(23, 255, 255, 255)
+    private val altStroke: Int?
+        get() = if (oled) Color.argb(64, 255, 255, 255) else null
 
     private var tab = "Pedal"
     private val tabHistory = mutableListOf<String>()
 
-    private var demo = true
-    private var presetName = "Yesterday limpo"
-    private var slotIndex = 6 // preset 07 da prévia
+    /** De onde veio o preset na tela, para nunca fingir conexão. */
+    private enum class Source { DESCONECTADO, MEMORIA, DEMO, PEDAL, BIBLIOTECA }
+
+    private var source = Source.DESCONECTADO
+    private val demo: Boolean get() = source == Source.DEMO
+    private var presetName = ""
+    private var slotIndex = 6
     private var presetBytes = IntArray(21)
     private var bankPresets: List<IntArray>? = null
     private var identity = ""
-    private var bleState = "Demonstração"
+    private var bleState = "Desconectado"
+    private var lastReadAt = 0L
     private val diagnostic = StringBuilder()
 
     private lateinit var ble: BleClient
@@ -99,12 +126,18 @@ class MainActivity : Activity() {
             },
             onState = { msg ->
                 bleState = msg
+                if (msg == "Desconectado" && source == Source.PEDAL) {
+                    // Caiu a conexão: volta o último preset lido,
+                    // marcado como memória, sem fingir estado atual.
+                    identity = ""
+                    if (!loadLastRead()) source = Source.DESCONECTADO
+                }
                 render()
             },
         )
-        loadDemoPreset()
-        window.statusBarColor = Color.TRANSPARENT
-        window.navigationBarColor = Color.TRANSPARENT
+        oled = getSharedPreferences("tankfree", MODE_PRIVATE)
+            .getString("modo_escuro", "normal") == "oled"
+        if (loadLastRead()) source = Source.MEMORIA
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
         } else {
@@ -159,11 +192,54 @@ class MainActivity : Activity() {
         render()
     }
 
-    private fun loadDemoPreset() {
+    /** Demonstração só por botão explícito em Ajustes. */
+    private fun openDemo() {
         val out = RustCore.command(JSONObject().put("cmd", "demo_preset"))
         if (out.optBoolean("ok")) {
             presetBytes = jsonBytes(out.getJSONObject("preset").getJSONArray("bytes"))
         }
+        presetName = "Limpo de demonstração"
+        slotIndex = 6
+        bankPresets = null
+        source = Source.DEMO
+        goTab("Pedal")
+    }
+
+    /**
+     * Último preset lido do pedal, salvo localmente na leitura com
+     * sucesso. Sem leitura anterior, devolve falso e nada é
+     * inventado para a tela inicial.
+     */
+    private fun loadLastRead(): Boolean {
+        val prefs = getSharedPreferences("tankfree", MODE_PRIVATE)
+        val raw = prefs.getString("ultimo_preset_lido", null) ?: return false
+        return try {
+            val item = JSONObject(raw)
+            presetBytes = jsonBytes(item.getJSONArray("bytes"))
+            presetName = item.optString("nome", "Preset do pedal")
+            slotIndex = item.optInt("slot", 6)
+            lastReadAt = item.optLong("quando", 0L)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun saveLastRead() {
+        lastReadAt = System.currentTimeMillis()
+        val item = JSONObject()
+            .put("nome", presetName)
+            .put("slot", slotIndex)
+            .put("bytes", bytesJson(presetBytes))
+            .put("quando", lastReadAt)
+        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+            .putString("ultimo_preset_lido", item.toString()).apply()
+    }
+
+    private fun lastReadWhen(): String {
+        if (lastReadAt <= 0L) return "em leitura anterior"
+        val fmt = SimpleDateFormat("dd/MM/yyyy 'às' HH:mm", Locale("pt", "BR"))
+        return "em " + fmt.format(Date(lastReadAt))
     }
 
     private fun jsonBytes(arr: JSONArray): IntArray =
@@ -180,7 +256,7 @@ class MainActivity : Activity() {
     private fun text(
         s: String,
         size: Float,
-        color: Int = cream,
+        color: Int = paper,
         bold: Boolean = false,
         spacing: Float = 0f,
     ): TextView = TextView(this).apply {
@@ -204,14 +280,20 @@ class MainActivity : Activity() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         override fun draw(canvas: Canvas) {
             val b = bounds
+            if (oled) {
+                paint.shader = null
+                paint.color = Color.BLACK
+                canvas.drawRect(b, paint)
+                return
+            }
             paint.shader = RadialGradient(
                 b.width() / 2f,
                 0f,
                 maxOf(b.width(), b.height()) * 1.1f,
                 intArrayOf(
-                    Color.parseColor("#4A1620"),
-                    Color.parseColor("#241016"),
-                    Color.parseColor("#160A0E"),
+                    Color.parseColor("#2A1214"),
+                    Color.parseColor("#171114"),
+                    Color.parseColor("#0D0A0C"),
                 ),
                 floatArrayOf(0f, 0.55f, 1f),
                 Shader.TileMode.CLAMP,
@@ -235,11 +317,15 @@ class MainActivity : Activity() {
             strokeCap = Paint.Cap.ROUND
         }
         private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#2B1218")
             style = Paint.Style.FILL
         }
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1).toFloat()
+            color = Color.argb(51, 255, 255, 255)
+        }
         private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = cream
+            color = paper
             strokeWidth = dp(3).toFloat()
             strokeCap = Paint.Cap.ROUND
         }
@@ -252,11 +338,13 @@ class MainActivity : Activity() {
             val c = width / 2f
             val r = c - dp(6)
             val rect = RectF(c - r, c - r, c + r, c + r)
-            arc.color = Color.argb(41, 255, 247, 237)
+            arc.color = Color.argb(38, 255, 255, 255)
             canvas.drawArc(rect, 135f, 270f, false, arc)
-            arc.color = amber
+            arc.color = red
             canvas.drawArc(rect, 135f, 270f * fraction.coerceIn(0f, 1f), false, arc)
+            body.color = if (oled) Color.BLACK else Color.parseColor("#1C1215")
             canvas.drawCircle(c, c, r - dp(7), body)
+            if (oled) canvas.drawCircle(c, c, r - dp(7), ring)
             val angle = Math.toRadians((135f + 270f * fraction.coerceIn(0f, 1f)).toDouble())
             val inner = r - dp(16)
             val outer = r - dp(9)
@@ -271,6 +359,10 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
+        // No preto OLED as barras do sistema ficam pretas puras.
+        // No escuro normal, transparentes sobre o brilho do fundo.
+        window.statusBarColor = if (oled) Color.BLACK else Color.TRANSPARENT
+        window.navigationBarColor = if (oled) Color.BLACK else Color.TRANSPARENT
         val frame = FrameLayout(this).apply { background = StageBackground() }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -385,7 +477,7 @@ class MainActivity : Activity() {
         val rail = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = rounded(Color.argb(150, 22, 10, 14), 0)
+            background = rounded(if (oled) Color.BLACK else Color.argb(150, 13, 10, 12), 0)
             setPadding(dp(12), dp(24), dp(12), dp(24))
         }
         railPadding = { top, bottom, left ->
@@ -395,8 +487,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        logo.addView(text("Tank", 19f, cream, bold = true))
-        logo.addView(text("Free", 19f, amberLight, bold = true))
+        logo.addView(text("Tank", 19f, paper, bold = true))
+        logo.addView(text("Free", 19f, red, bold = true))
         rail.addView(logo)
         rail.addView(View(this), LinearLayout.LayoutParams(1, dp(28)))
         for (name in listOf("Pedal", "Presets", "Biblioteca", "Ajustes")) {
@@ -404,13 +496,14 @@ class MainActivity : Activity() {
             val item = text(
                 name,
                 14f,
-                if (active) Color.parseColor("#2B1600") else muted,
+                if (active) Color.WHITE else muted,
                 bold = active,
             ).apply {
                 gravity = Gravity.CENTER
                 background = rounded(
-                    if (active) amber else Color.argb(18, 255, 247, 237),
+                    if (active) red else blockBg,
                     16,
+                    if (active) null else altStroke,
                 )
                 setPadding(dp(6), dp(14), dp(6), dp(14))
                 setOnClickListener { goTab(name) }
@@ -426,13 +519,20 @@ class MainActivity : Activity() {
         rail.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
         rail.addView(
             text(
-                if (demo) "Demonstração" else bleState,
+                pillText(),
                 11f,
-                amberPale,
+                redPale,
                 bold = true,
             ).apply { gravity = Gravity.CENTER },
         )
         return rail
+    }
+
+    private fun pillText(): String = when {
+        demo -> "Demonstração"
+        source == Source.PEDAL && identity.isNotBlank() -> "$identity conectado"
+        source == Source.DESCONECTADO || source == Source.MEMORIA -> "Desconectado"
+        else -> bleState
     }
 
     private fun topBar(): View {
@@ -441,21 +541,21 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val logoSize = if (wide()) 30f else 23f
-        val logo = text("Tank", logoSize, cream, bold = true)
-        val logoFree = text("Free", logoSize, amberLight, bold = true)
+        val logo = text("Tank", logoSize, paper, bold = true)
+        val logoFree = text("Free", logoSize, red, bold = true)
         row.addView(logo)
         row.addView(logoFree)
         row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        val pillText = when {
-            demo -> "Demonstração"
-            identity.isNotBlank() -> "$identity conectado"
-            else -> bleState
-        }
-        val pill = text(pillText, 11f, amberPale, bold = true).apply {
+        val connected = source == Source.PEDAL && identity.isNotBlank()
+        val pill = text(pillText(), 11f, if (connected) redPale else subText, bold = true).apply {
             background = rounded(
-                Color.argb(31, 251, 191, 36),
+                when {
+                    oled -> Color.BLACK
+                    connected -> Color.argb(31, 230, 57, 70)
+                    else -> Color.argb(18, 255, 255, 255)
+                },
                 999,
-                Color.argb(140, 251, 191, 36),
+                if (connected) Color.argb(153, 230, 57, 70) else Color.argb(89, 255, 255, 255),
             )
             setPadding(dp(10), dp(6), dp(10), dp(6))
         }
@@ -531,30 +631,31 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Barra flutuante do celular: pílula de vidro fosco vinho solta
-     * das bordas laterais e de baixo, com sombra. Ícone e nome em
-     * cada aba, ativa em âmbar com texto escuro, inativas apagadas.
+     * Barra flutuante do celular: pílula preta de vidro fosco solta
+     * das bordas laterais e de baixo, com sombra e borda vermelha
+     * discreta. Ícone e nome em cada aba, ativa em vermelho com
+     * texto branco, inativas apagadas.
      */
     private fun bottomNav(): View {
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             background = rounded(
-                Color.argb(235, 43, 18, 24),
+                if (oled) Color.BLACK else Color.argb(235, 20, 12, 14),
                 32,
-                Color.argb(110, 251, 191, 36),
+                if (oled) Color.argb(128, 230, 57, 70) else Color.argb(115, 230, 57, 70),
             )
-            elevation = dp(14).toFloat()
+            elevation = if (oled) 0f else dp(14).toFloat()
             clipToOutline = true
             setPadding(dp(8), dp(7), dp(8), dp(7))
         }
         for (name in listOf("Pedal", "Presets", "Biblioteca", "Ajustes")) {
             val active = tab == name
-            val fg = if (active) Color.parseColor("#2B1600") else muted
+            val fg = if (active) Color.WHITE else muted
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = if (active) rounded(amber, 999) else null
+                background = if (active) rounded(red, 999) else null
                 setPadding(dp(4), dp(6), dp(4), dp(6))
                 contentDescription = name
                 isSelected = active
@@ -588,34 +689,46 @@ class MainActivity : Activity() {
     private fun presetCard(): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.argb(56, 251, 191, 36), Color.argb(13, 255, 255, 255)),
-            ).apply {
-                cornerRadius = dp(24).toFloat()
-                setStroke(dp(1), cardLine)
+            background = if (oled) {
+                rounded(Color.BLACK, 24, Color.argb(115, 230, 57, 70))
+            } else {
+                GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.argb(56, 230, 57, 70), Color.argb(10, 255, 255, 255)),
+                ).apply {
+                    cornerRadius = dp(24).toFloat()
+                    setStroke(dp(1), cardLine)
+                }
             }
             setPadding(dp(18), dp(18), dp(18), dp(18))
         }
         val bank = 'A' + (slotIndex / 4)
+        val kicker = if (source == Source.MEMORIA) {
+            "ÚLTIMO PRESET LIDO · " + lastReadWhen().uppercase(Locale("pt", "BR"))
+        } else {
+            "PRESET %02d · BANCO %s".format(slotIndex + 1, bank)
+        }
         card.addView(
             text(
-                "PRESET %02d · BANCO %s".format(slotIndex + 1, bank),
+                kicker,
                 11f,
-                amberSoft,
+                redSoft,
                 bold = true,
                 spacing = 0.16f,
             ),
         )
-        card.addView(text(presetName, if (wide()) 42f else 31f, cream, bold = true).apply {
+        card.addView(text(presetName, if (wide()) 42f else 31f, paper, bold = true).apply {
             setPadding(0, dp(5), 0, dp(4))
         })
-        val sub = if (demo) {
-            "Demonstração. Conecte e teste a leitura em Ajustes"
-        } else {
-            "Lido do pedal. Backup automático antes de gravar"
+        val sub = when (source) {
+            Source.DEMO -> "Demonstração. Não veio do seu pedal"
+            Source.MEMORIA ->
+                "Preset %02d, banco %s, lido do seu pedal. É memória, não o estado atual. Salvar no pedal só depois de reconectar."
+                    .format(slotIndex + 1, bank)
+            Source.BIBLIOTECA -> "Preset da biblioteca local deste aparelho"
+            else -> "Lido do pedal. Backup automático antes de gravar"
         }
-        card.addView(text(sub, 13f, Color.parseColor("#E7D8C9")))
+        card.addView(text(sub, 13f, subText))
         return card
     }
 
@@ -683,7 +796,7 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = rounded(blockBg, 20, Color.argb(33, 255, 247, 237))
+            background = rounded(blockBg, 20, if (oled) Color.argb(46, 255, 255, 255) else Color.argb(31, 255, 255, 255))
             if (wide()) {
                 setPadding(dp(14), dp(18), dp(14), dp(18))
             } else {
@@ -691,8 +804,8 @@ class MainActivity : Activity() {
             }
             alpha = if (off) 0.45f else 1f
         }
-        box.addView(text(block.title, if (wide()) 15f else 12f, cream, bold = true, spacing = 0.08f))
-        box.addView(text(block.label, if (wide()) 14f else 11f, amberSoft).apply {
+        box.addView(text(block.title, if (wide()) 15f else 12f, paper, bold = true, spacing = 0.08f))
+        box.addView(text(block.label, if (wide()) 14f else 11f, redSoft).apply {
             setPadding(0, dp(2), 0, dp(4))
             gravity = Gravity.CENTER
         })
@@ -702,6 +815,9 @@ class MainActivity : Activity() {
         var startValue = 0
         var moved = false
         box.setOnTouchListener { v, event ->
+            if (source == Source.MEMORIA || source == Source.DESCONECTADO) {
+                return@setOnTouchListener false
+            }
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     startY = event.y
@@ -738,6 +854,9 @@ class MainActivity : Activity() {
         val chain = GridLayout(this).apply {
             columnCount = 3
             rowCount = 2
+            // Na memória a cadeia aparece apagada: é o que foi
+            // lido antes, não o estado atual do pedal.
+            if (source == Source.MEMORIA) alpha = 0.45f
         }
         for (block in blocks()) {
             val lp = GridLayout.LayoutParams().apply {
@@ -758,11 +877,11 @@ class MainActivity : Activity() {
             val slot = text(
                 "%02d".format(i + 1),
                 if (wide()) 19f else 15f,
-                if (on) Color.parseColor("#2B1600") else cream,
+                if (on) Color.WHITE else paper,
                 bold = true,
             ).apply {
                 gravity = Gravity.CENTER
-                background = rounded(if (on) amber else blockBg, 14)
+                background = rounded(if (on) red else blockBg, 14, if (on) null else altStroke)
                 setPadding(0, if (wide()) dp(18) else dp(11), 0, if (wide()) dp(18) else dp(11))
                 setOnClickListener { selectSlot(i) }
             }
@@ -777,6 +896,107 @@ class MainActivity : Activity() {
         return grid
     }
 
+    private fun connectFlow() {
+        ensureBlePermissions {
+            goTab("Ajustes")
+            ble.scanAndConnect()
+        }
+    }
+
+    private fun memoryActions(vertical: Boolean): View {
+        val actions = LinearLayout(this).apply {
+            orientation = if (vertical) {
+                LinearLayout.VERTICAL
+            } else {
+                LinearLayout.HORIZONTAL
+            }
+        }
+        val reconnect = bigButton("Reconectar no Tank-G v2", primary = true) {
+            connectFlow()
+        }
+        val copy = bigButton("Editar cópia na biblioteca", primary = false) {
+            val nome = "$presetName (cópia)"
+            val items = libraryItems()
+            items.put(JSONObject().put("nome", nome).put("bytes", bytesJson(presetBytes)))
+            saveLibrary(items)
+            presetName = nome
+            source = Source.BIBLIOTECA
+            Toast.makeText(
+                this,
+                "Cópia guardada na biblioteca. Edite à vontade, o pedal não é tocado.",
+                Toast.LENGTH_LONG,
+            ).show()
+            render()
+        }
+        if (vertical) {
+            actions.addView(reconnect)
+            actions.addView(copy)
+        } else {
+            actions.addView(
+                reconnect,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f)
+                    .apply { setMargins(0, 0, dp(5), 0) },
+            )
+            actions.addView(
+                copy,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { setMargins(dp(5), 0, 0, 0) },
+            )
+        }
+        return actions
+    }
+
+    /** Cartão honesto de conexão, sem preset inventado. */
+    private fun disconnectedCard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = if (oled) {
+                rounded(Color.BLACK, 24, Color.argb(115, 230, 57, 70))
+            } else {
+                GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.argb(56, 230, 57, 70), Color.argb(10, 255, 255, 255)),
+                ).apply {
+                    cornerRadius = dp(24).toFloat()
+                    setStroke(dp(1), cardLine)
+                }
+            }
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+        }
+        card.addView(
+            text("SEM PEDAL", 11f, redSoft, bold = true, spacing = 0.16f).apply {
+                gravity = Gravity.CENTER
+            },
+        )
+        card.addView(
+            text(
+                "Nenhum pedal conectado",
+                if (wide()) 36f else 27f,
+                paper,
+                bold = true,
+            ).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(8), 0, dp(8))
+            },
+        )
+        card.addView(
+            text(
+                "Ligue o Tank-G v2, feche o app oficial e toque em procurar. " +
+                    "A biblioteca continua funcionando sem o pedal.",
+                13f,
+                subText,
+            ).apply { gravity = Gravity.CENTER },
+        )
+        card.addView(bigButton("Procurar o Tank-G v2", primary = true) {
+            connectFlow()
+        })
+        card.addView(bigButton("Abrir a biblioteca", primary = false) {
+            goTab("Biblioteca")
+        })
+        return card
+    }
+
     private fun pedalActions(vertical: Boolean): View {
         val actions = LinearLayout(this).apply {
             orientation = if (vertical) {
@@ -789,9 +1009,9 @@ class MainActivity : Activity() {
             text = "Salvar no pedal"
             isAllCaps = false
             textSize = if (wide()) 17f else 15f
-            setTextColor(Color.parseColor("#2B1600"))
+            setTextColor(Color.WHITE)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            background = rounded(amberLight, 16)
+            background = rounded(red, 16)
             setPadding(0, dp(14), 0, dp(14))
             setOnClickListener { explainSave() }
         }
@@ -799,9 +1019,9 @@ class MainActivity : Activity() {
             text = "Importar"
             isAllCaps = false
             textSize = if (wide()) 17f else 15f
-            setTextColor(cream)
+            setTextColor(paper)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            background = rounded(Color.argb(26, 255, 247, 237), 16)
+            background = rounded(altBg, 16, altStroke)
             setPadding(0, dp(14), 0, dp(14))
             setOnClickListener { pickImport() }
         }
@@ -842,6 +1062,19 @@ class MainActivity : Activity() {
     ).apply { setPadding(dp(4), dp(8), dp(4), 0) }
 
     private fun pedalTab(column: LinearLayout) {
+        if (source == Source.DESCONECTADO) {
+            column.addView(
+                disconnectedCard(),
+                LinearLayout.LayoutParams(
+                    if (wide()) dp(560) else ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setMargins(0, dp(22), 0, 0)
+                },
+            )
+            return
+        }
         if (wide()) {
             // Tablet em duas colunas: preset e cadeia de um lado,
             // grade de presets e ações do outro.
@@ -859,18 +1092,37 @@ class MainActivity : Activity() {
                 ).apply { setMargins(0, 0, 0, dp(14)) },
             )
             left.addView(chainGrid())
-            left.addView(chainHint())
+            if (source != Source.MEMORIA) left.addView(chainHint())
             val right = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
             }
+            if (source == Source.MEMORIA) {
+                right.addView(
+                    text("Sem conexão", 18f, paper, bold = true).apply {
+                        setPadding(dp(4), dp(2), 0, dp(10))
+                    },
+                )
+                right.addView(
+                    text(
+                        "A grade dos 36 presets e o salvar no pedal voltam quando o Tank-G v2 conectar e a leitura fechar.",
+                        13f,
+                        muted,
+                    ).apply { setPadding(dp(4), 0, dp(4), dp(10)) },
+                )
+            } else {
+                right.addView(
+                    text("Presets rápidos", 18f, paper, bold = true).apply {
+                        setPadding(dp(4), dp(2), 0, dp(10))
+                    },
+                )
+                right.addView(quickGrid(if (veryWide()) 4 else 2))
+            }
             right.addView(
-                text("Presets rápidos", 18f, cream, bold = true).apply {
-                    setPadding(dp(4), dp(2), 0, dp(10))
+                if (source == Source.MEMORIA) {
+                    memoryActions(vertical = true)
+                } else {
+                    pedalActions(vertical = true)
                 },
-            )
-            right.addView(quickGrid(if (veryWide()) 4 else 2))
-            right.addView(
-                pedalActions(vertical = true),
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -909,16 +1161,22 @@ class MainActivity : Activity() {
             ).apply { setMargins(0, dp(18), 0, dp(14)) },
         )
         column.addView(chainGrid())
-        column.addView(chainHint())
+        if (source != Source.MEMORIA) {
+            column.addView(chainHint())
+            column.addView(
+                quickGrid(4),
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, dp(10), 0, 0) },
+            )
+        }
         column.addView(
-            quickGrid(4),
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(0, dp(10), 0, 0) },
-        )
-        column.addView(
-            pedalActions(vertical = false),
+            if (source == Source.MEMORIA) {
+                memoryActions(vertical = false)
+            } else {
+                pedalActions(vertical = false)
+            },
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -927,14 +1185,19 @@ class MainActivity : Activity() {
     }
 
     private fun selectSlot(i: Int) {
-        slotIndex = i
         val bank = bankPresets
         if (bank != null && i < bank.size) {
+            slotIndex = i
             presetBytes = bank[i].copyOf()
             presetName = "Preset %02d do pedal".format(i + 1)
-            demo = false
+            source = Source.PEDAL
         } else if (demo) {
-            presetName = if (i == 6) "Yesterday limpo" else "Preset %02d de demonstração".format(i + 1)
+            slotIndex = i
+            presetName = if (i == 6) {
+                "Limpo de demonstração"
+            } else {
+                "Preset %02d de demonstração".format(i + 1)
+            }
         }
         render()
     }
@@ -953,15 +1216,18 @@ class MainActivity : Activity() {
     }
 
     private fun presetsTab(column: LinearLayout) {
-        column.addView(text("Presets", if (wide()) 32f else 24f, cream, bold = true).apply {
+        column.addView(text("Presets", if (wide()) 32f else 24f, paper, bold = true).apply {
             setPadding(0, dp(18), 0, dp(6))
         })
         column.addView(
             text(
-                if (bankPresets != null) {
-                    "Os 36 presets lidos do pedal. Toque para abrir na aba Pedal."
-                } else {
-                    "Grade dos 36 presets. Sem leitura do pedal, os nomes são de demonstração."
+                when {
+                    bankPresets != null ->
+                        "Os 36 presets lidos do pedal. Toque para abrir na aba Pedal."
+                    demo ->
+                        "Grade de demonstração dos 36 presets. Não veio do seu pedal."
+                    else ->
+                        "Os 36 presets aparecem aqui depois de conectar no Tank-G v2 e testar a leitura em Ajustes."
                 },
                 13f,
                 muted,
@@ -975,20 +1241,24 @@ class MainActivity : Activity() {
             }
         }
         for (i in 0 until 36) {
-            val on = i == slotIndex
+            val on = i == slotIndex && (bankPresets != null || demo)
             val bankLetter = 'A' + (i / 4)
             val slot = text(
                 "%d%s".format(i / 4 + 1, bankLetter),
                 if (wide()) 17f else 14f,
-                if (on) Color.parseColor("#2B1600") else cream,
+                if (on) Color.WHITE else paper,
                 bold = true,
             ).apply {
                 gravity = Gravity.CENTER
-                background = rounded(if (on) amber else blockBg, 14)
+                background = rounded(if (on) red else blockBg, 14, if (on) null else altStroke)
                 setPadding(0, if (wide()) dp(18) else dp(12), 0, if (wide()) dp(18) else dp(12))
                 setOnClickListener {
-                    selectSlot(i)
-                    goTab("Pedal")
+                    if (bankPresets != null || demo) {
+                        selectSlot(i)
+                        goTab("Pedal")
+                    } else {
+                        connectFlow()
+                    }
                 }
             }
             val lp = GridLayout.LayoutParams().apply {
@@ -1018,7 +1288,7 @@ class MainActivity : Activity() {
     }
 
     private fun libraryTab(column: LinearLayout) {
-        column.addView(text("Biblioteca", if (wide()) 32f else 24f, cream, bold = true).apply {
+        column.addView(text("Biblioteca", if (wide()) 32f else 24f, paper, bold = true).apply {
             setPadding(0, dp(18), 0, dp(6))
         })
         val items = libraryItems()
@@ -1043,12 +1313,13 @@ class MainActivity : Activity() {
                 setPadding(dp(14), dp(12), dp(14), dp(12))
             }
             row.addView(
-                text(item.optString("nome", "Preset"), 15f, cream, bold = true),
+                text(item.optString("nome", "Preset"), 15f, paper, bold = true),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
             row.addView(smallButton("Abrir") {
                 presetBytes = jsonBytes(item.getJSONArray("bytes"))
                 presetName = item.optString("nome", "Preset")
+                source = Source.BIBLIOTECA
                 goTab("Pedal")
             })
             row.addView(smallButton("Exportar") {
@@ -1072,6 +1343,14 @@ class MainActivity : Activity() {
         }
         libraryActions.addView(
             bigButton("Guardar preset atual na biblioteca", primary = true) {
+            if (source == Source.DESCONECTADO) {
+                Toast.makeText(
+                    this,
+                    "Nenhum preset na tela ainda. Conecte no pedal, abra um da biblioteca ou veja a demonstração em Ajustes.",
+                    Toast.LENGTH_LONG,
+                ).show()
+                return@bigButton
+            }
             val input = EditText(this).apply { setText(presetName) }
             AlertDialog.Builder(this)
                 .setTitle("Nome do preset")
@@ -1113,8 +1392,8 @@ class MainActivity : Activity() {
             text = label
             isAllCaps = false
             textSize = 13f
-            setTextColor(amberPale)
-            background = rounded(Color.argb(31, 251, 191, 36), 12)
+            setTextColor(redPale)
+            background = rounded(if (oled) Color.BLACK else Color.argb(31, 230, 57, 70), 12, if (oled) Color.argb(115, 230, 57, 70) else null)
             setPadding(dp(10), dp(6), dp(10), dp(6))
             setOnClickListener { action() }
         }
@@ -1125,10 +1404,11 @@ class MainActivity : Activity() {
             isAllCaps = false
             textSize = 15f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextColor(if (primary) Color.parseColor("#2B1600") else cream)
+            setTextColor(if (primary) Color.WHITE else paper)
             background = rounded(
-                if (primary) amberLight else Color.argb(26, 255, 247, 237),
+                if (primary) red else altBg,
                 16,
+                if (primary) null else altStroke,
             )
             setPadding(dp(14), dp(14), dp(14), dp(14))
             layoutParams = LinearLayout.LayoutParams(
@@ -1139,7 +1419,7 @@ class MainActivity : Activity() {
         }
 
     private fun settingsTab(column: LinearLayout) {
-        column.addView(text("Ajustes", if (wide()) 32f else 24f, cream, bold = true).apply {
+        column.addView(text("Ajustes", if (wide()) 32f else 24f, paper, bold = true).apply {
             setPadding(0, dp(18), 0, dp(12))
         })
         if (wide()) {
@@ -1180,7 +1460,7 @@ class MainActivity : Activity() {
     }
 
     private fun connectionSection(column: LinearLayout) {
-        column.addView(text("Conexão com o pedal", 16f, amberSoft, bold = true))
+        column.addView(text("Conexão com o pedal", 16f, redSoft, bold = true))
         column.addView(
             text(
                 "Estado: $bleState" +
@@ -1204,9 +1484,9 @@ class MainActivity : Activity() {
             ).apply { setPadding(dp(4), dp(4), dp(4), dp(10)) },
         )
         if (diagnostic.isNotBlank()) {
-            column.addView(text("Diagnóstico", 16f, amberSoft, bold = true))
+            column.addView(text("Diagnóstico", 16f, redSoft, bold = true))
             column.addView(
-                text(diagnostic.toString().trim(), 12f, Color.parseColor("#E7D8C9"))
+                text(diagnostic.toString().trim(), 12f, subText)
                     .apply {
                         background = rounded(blockBg, 16, cardLine)
                         setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -1219,8 +1499,69 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun appearanceSection(column: LinearLayout) {
+        column.addView(text("Aparência", 16f, redSoft, bold = true))
+        column.addView(
+            text(
+                if (oled) {
+                    "Preto OLED: fundo preto puro, sem brilho, cartões só no contorno. " +
+                        "Em tela OLED os pixels pretos apagam de verdade."
+                } else {
+                    "Escuro normal: preto e vermelho com brilho de palco e cartões levantados."
+                },
+                13f,
+                muted,
+            ).apply { setPadding(0, dp(6), 0, dp(8)) },
+        )
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        fun modeButton(label: String, value: Boolean): Button =
+            Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 14f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                val active = oled == value
+                setTextColor(if (active) Color.WHITE else paper)
+                background = rounded(
+                    if (active) red else altBg,
+                    999,
+                    if (active) null else altStroke,
+                )
+                setPadding(dp(8), dp(11), dp(8), dp(11))
+                setOnClickListener {
+                    if (oled != value) {
+                        oled = value
+                        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+                            .putString("modo_escuro", if (value) "oled" else "normal")
+                            .apply()
+                        render()
+                    }
+                }
+            }
+        row.addView(
+            modeButton("Escuro normal", false),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { setMargins(0, 0, dp(5), 0) },
+        )
+        row.addView(
+            modeButton("Preto OLED", true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { setMargins(dp(5), 0, 0, 0) },
+        )
+        column.addView(
+            row,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, 0, 0, dp(16)) },
+        )
+    }
+
     private fun updateSection(column: LinearLayout) {
-        column.addView(text("Atualização", 16f, amberSoft, bold = true))
+        appearanceSection(column)
+        column.addView(text("Atualização", 16f, redSoft, bold = true))
         column.addView(
             text(
                 "Versão ${BuildConfig.VERSION_NAME}. Núcleo Rust ${RustCore.version()}.",
@@ -1231,7 +1572,7 @@ class MainActivity : Activity() {
         column.addView(bigButton("Procurar atualização", primary = false) {
             checkUpdate(manual = true)
         })
-        column.addView(text("Sobre", 16f, amberSoft, bold = true).apply {
+        column.addView(text("Sobre", 16f, redSoft, bold = true).apply {
             setPadding(0, dp(14), 0, dp(6))
         })
         column.addView(
@@ -1243,7 +1584,21 @@ class MainActivity : Activity() {
                 muted,
             ),
         )
-        column.addView(text("Apoie o projeto", 16f, amberSoft, bold = true).apply {
+        column.addView(text("Demonstração", 16f, redSoft, bold = true).apply {
+            setPadding(0, dp(14), 0, dp(6))
+        })
+        column.addView(
+            text(
+                "Veja a cadeia de efeitos com um preset de exemplo, sem conectar no pedal. " +
+                    "Fica marcado como demonstração na tela.",
+                13f,
+                muted,
+            ).apply { setPadding(0, 0, 0, dp(4)) },
+        )
+        column.addView(bigButton("Ver demonstração", primary = false) {
+            openDemo()
+        })
+        column.addView(text("Apoie o projeto", 16f, redSoft, bold = true).apply {
             setPadding(0, dp(14), 0, dp(6))
         })
         column.addView(
@@ -1337,7 +1692,7 @@ class MainActivity : Activity() {
         ble.testRead { result ->
             result.onSuccess { read ->
                 identity = read.identity
-                demo = false
+                source = Source.PEDAL
                 val bank = if (read.global.size >= 3) read.global[1].toInt() and 0xFF else 0
                 val slot = if (read.global.size >= 3) read.global[2].toInt() and 0xFF else 0
                 if (bank in 0..8 && slot in 0..3) slotIndex = bank * 4 + slot
@@ -1345,6 +1700,7 @@ class MainActivity : Activity() {
                     read.currentPreset[it].toInt() and 0xFF
                 }
                 presetName = "Preset %02d do pedal".format(slotIndex + 1)
+                saveLastRead()
                 val decoded = RustCore.command(
                     JSONObject().put("cmd", "decode_bank").put("hex", read.bankHex),
                 )
@@ -1450,6 +1806,7 @@ class MainActivity : Activity() {
                     )
                     presetBytes = bytes
                     presetName = nome
+                    source = Source.BIBLIOTECA
                     val items = libraryItems()
                     items.put(JSONObject().put("nome", nome).put("bytes", bytesJson(bytes)))
                     saveLibrary(items)

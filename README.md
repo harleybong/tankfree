@@ -3,10 +3,19 @@
 Editor em português para o pedal M-VAVE Tank-G v2, para usar no
 celular. Interface Android em Kotlin e núcleo em Rust.
 
-Nesta primeira versão o app abre em demonstração, claramente
-marcada, com a cadeia de efeitos da prévia aprovada, grade de
-presets, biblioteca local com importar e exportar, e o teste de
-leitura real do pedal por Bluetooth em Ajustes. Em janela larga,
+A identidade é preto profundo com vermelho de pedal de
+distorção, no celular e no tablet, em dois modos escuros com
+escolha em Ajustes: escuro normal, padrão, com brilho de palco
+e cartões levantados, e preto OLED, com fundo preto puro, tudo
+só no contorno e barra de status preta pura. A escolha fica
+guardada neste aparelho e vale na hora. Sem pedal conectado e sem
+leitura anterior, a tela inicial mostra o cartão honesto
+"Nenhum pedal conectado", sem preset inventado. Com leitura
+anterior, mostra o último preset lido marcado como memória,
+com a data e a cadeia apagada. A demonstração só abre pelo
+botão "Ver demonstração" em Ajustes, claramente marcada. A
+biblioteca local com importar e exportar funciona sem o pedal,
+e o teste de leitura real por Bluetooth fica em Ajustes. Em janela larga,
 a partir de 600dp, a interface vira a de tablet: trilho lateral
 de navegação, duas colunas na aba Pedal com botões giratórios
 maiores e grades largas nas outras abas, em retrato e paisagem.
@@ -57,7 +66,7 @@ APK sem Gradle, padrão usado neste ambiente:
 
 ```sh
 ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-  ./scripts/build-apk-manual.sh 0.1.0 1
+  ./scripts/build-apk-manual.sh 0.1.1 2
 ```
 
 A chave de assinatura fica fora do repositório, em `.tools/` no

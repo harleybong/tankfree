@@ -550,9 +550,9 @@ mod tests {
     #[test]
     fn exportar_e_importar_preset_local() {
         let p = Preset::demo();
-        let text = export_json("Yesterday limpo", &p).unwrap();
+        let text = export_json("Limpo de demonstração", &p).unwrap();
         let (nome, back) = import_json(&text).unwrap();
-        assert_eq!(nome, "Yesterday limpo");
+        assert_eq!(nome, "Limpo de demonstração");
         assert_eq!(back, p);
         assert!(import_json("{}").is_err());
     }
