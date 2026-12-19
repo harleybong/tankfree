@@ -127,6 +127,10 @@ class MainActivity : Activity() {
     private var bleState = "Desconectado"
     private var lastReadAt = 0L
     private var lastWriteAt = 0L
+    private var lastReadMs = 0L
+    private var diagnosticSaveScheduled = false
+    private var logRenderScheduled = false
+    private var pendingLiveAfterRead = false
 
     // Diagnóstico compacto, igual ao padrão dos outros apps:
     // linhas curtas guardadas só neste aparelho, no máximo as
@@ -187,13 +191,23 @@ class MainActivity : Activity() {
         lastPedalName = prefs.getString("ultimo_pedal_nome", "") ?: ""
         lastPedalAddress = prefs.getString("ultimo_pedal_endereco", "") ?: ""
         lastWriteAt = prefs.getLong("ultima_gravacao", 0L)
+        lastReadMs = prefs.getLong("ultima_leitura_ms", 0L)
         loadDiagnostic()
         loadLocalNames()
         ble = BleClient(
             this,
             onLog = { msg ->
                 addDiagnostic(msg)
-                if (tab == "Ajustes") render()
+                // Durante a leitura chegam muitas linhas: a tela
+                // de Ajustes redesenha no máximo a cada 400 ms,
+                // em vez de reconstruir tudo a cada preset.
+                if (tab == "Ajustes" && !logRenderScheduled) {
+                    logRenderScheduled = true
+                    window.decorView.postDelayed({
+                        logRenderScheduled = false
+                        if (!destroying && tab == "Ajustes") render()
+                    }, 400)
+                }
             },
             onState = { msg ->
                 bleState = msg
@@ -1303,6 +1317,13 @@ class MainActivity : Activity() {
      */
     private fun sendLive(switchIndex: Int?) {
         if (source != Source.PEDAL || !ble.ready || writingPedal) return
+        if (readingPedal) {
+            // Preset atual já está na tela enquanto os 36 leem.
+            // O ajuste fica local e vai ao pedal quando a
+            // leitura fechar, sem disputar a fila Bluetooth.
+            pendingLiveAfterRead = true
+            return
+        }
         ble.writeLive(bytesToByteArray(presetBytes), switchIndex) { result ->
             result.onFailure { e ->
                 Toast.makeText(
@@ -3328,7 +3349,16 @@ class MainActivity : Activity() {
             return
         }
         while (diagnosticLines.size > 200) diagnosticLines.removeAt(0)
-        saveDiagnostic()
+        // Grava em lote: durante a leitura dos 36 são dezenas de
+        // linhas, e regravar as 200 a cada uma só gastava CPU e
+        // armazenamento. Uma gravação por segundo basta.
+        if (!diagnosticSaveScheduled) {
+            diagnosticSaveScheduled = true
+            window.decorView.postDelayed({
+                diagnosticSaveScheduled = false
+                if (!destroying) saveDiagnostic()
+            }, 1_000)
+        }
     }
 
     private fun diagnosticGroup(line: String): String = when {
@@ -3373,6 +3403,14 @@ class MainActivity : Activity() {
             "Pedal: $pedal\n" +
             "Firmware: ${firmwareLabel()}\n" +
             "Última leitura: ${whenLabel(lastReadAt)}\n" +
+            (if (lastReadMs > 0L) {
+                "Tempo da última leitura: " +
+                    String.format(
+                        Locale("pt", "BR"), "%.1f", lastReadMs / 1000.0,
+                    ) + " s\n"
+            } else {
+                ""
+            }) +
             "Última gravação: ${whenLabel(lastWriteAt)}\n" +
             "Linhas guardadas: ${diagnosticLines.size} de 200"
     }
@@ -3748,9 +3786,52 @@ class MainActivity : Activity() {
         readingPedal = true
         bleState = "Lendo preset atual"
         render()
-        ble.testRead { result ->
+        var earlyBytes: IntArray? = null
+        ble.testRead(
+            // Imagem inteira só no diagnóstico manual. No fluxo
+            // normal ela esperava o tempo limite inteiro no
+            // firmware 96 sem responder.
+            checkImage = !auto,
+            onCurrent = { current ->
+                // Preset atual na tela assim que lê, sem esperar
+                // os 36. A grade continua como estava até fechar.
+                identity = current.identity
+                source = Source.PEDAL
+                loopbackOn = current.loopback
+                val bank = if (current.global.size >= 3) {
+                    current.global[1].toInt() and 0xFF
+                } else {
+                    0
+                }
+                val loadedSlot = if (current.global.size >= 3) {
+                    current.global[2].toInt() and 0xFF
+                } else {
+                    0
+                }
+                bypassOn = loadedSlot == 0xFF &&
+                    current.currentPreset.all { it.toInt() == 0 }
+                if (bank in 0..8 && loadedSlot in 0..3) {
+                    slotIndex = bank * 4 + loadedSlot
+                }
+                if (!bypassOn) {
+                    presetBytes = byteArrayToInts(current.currentPreset)
+                    originalBytes = presetBytes.copyOf()
+                    earlyBytes = presetBytes.copyOf()
+                }
+                presetName = displayPresetName(slotIndex)
+                bleState = "Lendo os 36 presets"
+                render()
+            },
+        ) { result ->
             result.onSuccess { read ->
                 readingPedal = false
+                if (read.elapsedMs > 0L) {
+                    lastReadMs = read.elapsedMs
+                    getSharedPreferences("tankfree", MODE_PRIVATE)
+                        .edit()
+                        .putLong("ultima_leitura_ms", lastReadMs)
+                        .apply()
+                }
                 dropRetryUsed = false
                 identity = read.identity
                 ble.connectedAddress?.let { saveLastPedal(read.identity, it) }
@@ -3764,11 +3845,17 @@ class MainActivity : Activity() {
                 bypassOn = slot == 0xFF &&
                     read.currentPreset.all { it.toInt() == 0 }
                 if (bank in 0..8 && slot in 0..3) slotIndex = bank * 4 + slot
-                if (!bypassOn) {
+                val editedDuringRead = earlyBytes != null &&
+                    !presetBytes.contentEquals(earlyBytes)
+                if (!bypassOn && !editedDuringRead) {
                     presetBytes = IntArray(read.currentPreset.size) {
                         read.currentPreset[it].toInt() and 0xFF
                     }
                     originalBytes = presetBytes.copyOf()
+                } else if (!bypassOn && editedDuringRead) {
+                    // Ajuste feito enquanto os 36 liam fica na
+                    // tela como alterado e vai ao pedal agora.
+                    originalBytes = earlyBytes?.copyOf()
                 } else if (originalBytes == null) {
                     // Sem leitura anterior, mostra o guardado do
                     // slot conhecido quando os 36 fecharem.
@@ -3783,7 +3870,7 @@ class MainActivity : Activity() {
                 // fecharem parciais, ele continua como último
                 // preset lido, sem descartar o que já leu. Em
                 // bypass o buffer zerado não vira último lido.
-                if (!bypassOn) saveLastRead()
+                if (!bypassOn && !editedDuringRead) saveLastRead()
                 bankWarning = read.warning
                 bankPresets = read.storedPresets.map { piece ->
                     piece?.let { bytes ->
@@ -3802,6 +3889,10 @@ class MainActivity : Activity() {
                     }
                 }
                 bleState = "Pedal conectado"
+                if (pendingLiveAfterRead) {
+                    pendingLiveAfterRead = false
+                    if (!bypassOn) sendLive(switchIndex = null)
+                }
                 if (read.warning != null && auto) {
                     Toast.makeText(
                         this,
@@ -3847,6 +3938,7 @@ class MainActivity : Activity() {
                 }
             }.onFailure { e ->
                 readingPedal = false
+                pendingLiveAfterRead = false
                 bleState = "Falha na leitura"
                 if (auto) {
                     Toast.makeText(

@@ -26,8 +26,9 @@ de navegação, duas colunas na aba Pedal com botões giratórios
 maiores e grades largas nas outras abas, em retrato e paisagem.
 A detecção é pela largura da janela, não pelo modelo. A leitura
 traz nome e versão, bloco global, preset atual, cabeçalho e os
-36 presets guardados um a um, com a imagem inteira só como
-conferência, e foi confirmada no pedal real, firmware 96, com
+36 presets guardados um a um, com o preset atual liberado na
+tela assim que lê e a imagem inteira só como conferência no
+diagnóstico manual, e foi confirmada no pedal real, firmware 96, com
 preset atual e os 36 batendo com o aparelho. Se os guardados
 fecharem parciais, o preset atual lido continua salvo e a grade
 mostra o que leu, com aviso, e gravar fica bloqueado até os 36
@@ -54,7 +55,8 @@ e exporta um preset só em .tkg, o arquivo de 21 bytes do app
 original, que também importa. Nomes locais ficam só neste
 aparelho, o pedal não guarda nome. O diagnóstico nos
 Ajustes é compacto: resumo curto com estado, pedal, firmware,
-última leitura e última gravação, detalhe recolhível com
+última leitura com o tempo que ela levou e última gravação,
+detalhe recolhível com
 linhas curtas agrupadas por etapa, no máximo as últimas 200
 guardadas só neste aparelho, e botões para copiar e limpar,
 limpar apaga de verdade da tela e do aparelho. Firmware,
@@ -101,7 +103,7 @@ APK sem Gradle, padrão usado neste ambiente:
 
 ```sh
 ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-  ./scripts/build-apk-manual.sh 1.0.2 8
+  ./scripts/build-apk-manual.sh 1.0.3 9
 ```
 
 A chave de assinatura fica fora do repositório, em `.tools/` no

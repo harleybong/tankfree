@@ -56,6 +56,11 @@ class BleClient(
         private const val PIECE_TIMEOUT_S = 3L
         private const val IMAGE_TIMEOUT_S = 4L
         private const val WRITE_TIMEOUT_S = 4L
+        // Ritmo entre pedidos já respondidos. A fila continua um
+        // por vez, como no original: só sai o próximo depois da
+        // resposta do anterior. 5 ms é só respiro, não espera de
+        // protocolo, e a segunda tentativa continua existindo.
+        private const val PACE_MS = 5L
     }
 
     /** Resultado de gravar ou restaurar, já conferido no pedal. */
@@ -85,6 +90,8 @@ class BleClient(
         /** Aviso honesto quando a leitura fechou parcial. */
         val warning: String?,
         val loopback: Boolean? = null,
+        /** Tempo da leitura completa, para o diagnóstico. */
+        val elapsedMs: Long = 0L,
     ) {
         val storedRead: Int get() = storedPresets.count { it != null }
     }
@@ -133,6 +140,25 @@ class BleClient(
 
     private fun log(msg: String) = main.post { onLog(msg) }
     private fun state(msg: String) = main.post { onState(msg) }
+
+    /**
+     * Prioridade alta só durante leitura e gravação, como na
+     * sequência do original ao conectar. Terminou, volta para
+     * equilibrada e poupa bateria dos dois lados.
+     */
+    @SuppressLint("MissingPermission")
+    private fun setPriority(high: Boolean) {
+        try {
+            gatt?.requestConnectionPriority(
+                if (high) {
+                    BluetoothGatt.CONNECTION_PRIORITY_HIGH
+                } else {
+                    BluetoothGatt.CONNECTION_PRIORITY_BALANCED
+                },
+            )
+        } catch (_: Exception) {
+        }
+    }
 
     private fun finishOutcome(success: Boolean) {
         val outcome = pendingOutcome ?: return
@@ -487,6 +513,7 @@ class BleClient(
         frame: ByteArray,
         what: String,
         timeoutS: Long = REPLY_TIMEOUT_S,
+        quiet: Boolean = false,
     ): ByteArray {
         val g = gatt ?: throw IllegalStateException("sem conexão Bluetooth")
         val ch = writeChar ?: throw IllegalStateException("canal ae41 não encontrado")
@@ -541,10 +568,12 @@ class BleClient(
                 "o pedal não respondeu ao pedido de $what ($detalhe)",
             )
         }
-        log(
-            "Resposta de $what: $rxBytes bytes em " +
-                "$rxNotifications notificações.",
-        )
+        if (!quiet) {
+            log(
+                "Resposta de $what: $rxBytes bytes em " +
+                    "$rxNotifications notificações.",
+            )
+        }
         return pendingReply
             ?: throw IllegalStateException("resposta vazia no pedido de $what")
     }
@@ -563,6 +592,7 @@ class BleClient(
         len: Int,
         what: String,
         timeoutS: Long = REPLY_TIMEOUT_S,
+        quiet: Boolean = false,
     ): ByteArray {
         val frame = frameFromRust(
             JSONObject()
@@ -571,8 +601,8 @@ class BleClient(
                 .put("addr", addr)
                 .put("len", len),
         )
-        log("Pedindo $what.")
-        val reply = sendAndWait(frame, what, timeoutS)
+        if (!quiet) log("Pedindo $what.")
+        val reply = sendAndWait(frame, what, timeoutS, quiet)
         val parsed = RustCore.command(
             JSONObject().put("cmd", "parse_reply").put("hex", bytesToHex(reply)),
         )
@@ -612,7 +642,7 @@ class BleClient(
         ).trim { it.code == 0 || it.isWhitespace() }
         log("Pedal respondeu: $identity")
         try {
-            readBody(5, 0xD000_0000L, 32, "bloco de informações")
+            readBody(5, 0xD000_0000L, 32, "bloco de informações", PIECE_TIMEOUT_S)
         } catch (e: Exception) {
             log("Bloco de informações não respondeu, seguindo: ${e.message}")
         }
@@ -620,7 +650,7 @@ class BleClient(
         val current = readBody(4, 0x1000_0000L, 21, "preset atual")
         var loopback: Boolean? = null
         try {
-            val status = readBody(4, 0xD000_0000L, 1, "byte de estado")
+            val status = readBody(4, 0xD000_0000L, 1, "byte de estado", PIECE_TIMEOUT_S)
             if (status.isNotEmpty()) {
                 loopback = status[0].toInt() != 0
             }
@@ -643,12 +673,14 @@ class BleClient(
         busy = true
         Thread {
             try {
+                setPriority(true)
                 val result = readIdentityAndCurrent()
                 main.post { onDone(Result.success(result)) }
             } catch (e: Exception) {
                 log("Leitura do preset atual falhou: ${e.message}")
                 main.post { onDone(Result.failure(e)) }
             } finally {
+                setPriority(false)
                 busy = false
             }
         }.start()
@@ -662,15 +694,25 @@ class BleClient(
      * guardados não descarta o preset atual já lido. Roda em
      * fio de fundo.
      */
-    fun testRead(onDone: (Result<ReadResult>) -> Unit) {
+    fun testRead(
+        checkImage: Boolean = false,
+        onCurrent: ((CurrentResult) -> Unit)? = null,
+        onDone: (Result<ReadResult>) -> Unit,
+    ) {
         if (busy) {
             onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
             return
         }
         busy = true
         Thread {
+            val startedAt = System.currentTimeMillis()
             try {
+                setPriority(true)
                 val base = readIdentityAndCurrent()
+                // Preset atual já vai para a tela, sem esperar os
+                // 36. A grade só fecha quando os guardados lerem,
+                // nada de fingir grade completa antes.
+                if (onCurrent != null) main.post { onCurrent(base) }
                 val identity = base.identity
                 val global = base.global
                 val current = base.currentPreset
@@ -698,6 +740,7 @@ class BleClient(
                                 21,
                                 "preset guardado ${i + 1} de 36",
                                 PIECE_TIMEOUT_S,
+                                quiet = true,
                             )
                             lastError = null
                             break
@@ -724,7 +767,10 @@ class BleClient(
                     } else {
                         consecutiveFailures = 0
                     }
-                    Thread.sleep(20)
+                    if ((i + 1) % 6 == 0 && i + 1 < 36) {
+                        state("Lendo presets: ${i + 1} de 36")
+                    }
+                    Thread.sleep(PACE_MS)
                 }
                 val readCount = stored.count { it != null }
                 var bankHex: String? = null
@@ -740,10 +786,12 @@ class BleClient(
                     if (assembled.optBoolean("ok")) {
                         bankHex = assembled.getString("bank_hex")
                         log("Imagem remontada dos 36 presets lidos um a um.")
-                        // Conferência com a imagem inteira, como no
-                        // backup da fonte. Se ela não responder, os
-                        // pedaços lidos continuam valendo.
-                        try {
+                        // Conferência com a imagem inteira só no
+                        // diagnóstico manual. No caminho normal ela
+                        // custava a espera inteira do tempo limite
+                        // no firmware 96, que não responde a esse
+                        // pedido, e os pedaços já valem sozinhos.
+                        if (checkImage) try {
                             val image = readBody(
                                 4, 0L, 758,
                                 "imagem dos 36 presets para conferência",
@@ -780,12 +828,22 @@ class BleClient(
                 if (bankHex != null && warning == null) {
                     log("Leitura completa: 36 presets recebidos e conferidos.")
                 }
+                val elapsedMs = System.currentTimeMillis() - startedAt
+                log(
+                    "Leitura dos presets levou " +
+                        String.format(
+                            java.util.Locale("pt", "BR"),
+                            "%.1f",
+                            elapsedMs / 1000.0,
+                        ) + " s.",
+                )
                 main.post {
                     onDone(
                         Result.success(
                             ReadResult(
                                 identity, global, current,
                                 bankHex, stored, warning, base.loopback,
+                                elapsedMs,
                             ),
                         ),
                     )
@@ -794,6 +852,7 @@ class BleClient(
                 log("Teste de leitura falhou: ${e.message}")
                 main.post { onDone(Result.failure(e)) }
             } finally {
+                setPriority(false)
                 busy = false
             }
         }.start()
@@ -1126,6 +1185,7 @@ class BleClient(
         Thread {
             try {
                 requireReady("gravar")
+                setPriority(true)
                 state("Gravando no pedal")
                 writeSlotAndVerify(slot, preset, originalSlot)
                 Thread.sleep(300)
@@ -1155,6 +1215,7 @@ class BleClient(
                 log("Gravação falhou: ${e.message}")
                 main.post { onDone(Result.failure(e)) }
             } finally {
+                setPriority(false)
                 busy = false
             }
         }.start()
@@ -1233,10 +1294,11 @@ class BleClient(
         Thread {
             try {
                 requireReady("restaurar")
+                setPriority(true)
                 state("Gravando os 36 presets")
                 for (i in 0 until 36) {
                     writeSlotAndVerify(i, presets[i], originals?.getOrNull(i))
-                    Thread.sleep(20)
+                    Thread.sleep(PACE_MS)
                 }
                 Thread.sleep(300)
                 writeFrame(
@@ -1266,7 +1328,7 @@ class BleClient(
                         )
                     }
                     stored += back
-                    Thread.sleep(20)
+                    Thread.sleep(PACE_MS)
                 }
                 log("Restauração conferida: 36 presets iguais, byte a byte.")
                 state("Pedal conectado")
@@ -1277,6 +1339,7 @@ class BleClient(
                 log("Restauração falhou: ${e.message}")
                 main.post { onDone(Result.failure(e)) }
             } finally {
+                setPriority(false)
                 busy = false
             }
         }.start()
