@@ -11,8 +11,8 @@ android {
         applicationId = "app.tankfree"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.0.0"
+        versionCode = 7
+        versionName = "1.0.1"
         ndk {
             // Primeira versão só arm64, o aparelho de uso. Outros ABIs
             // entram quando houver quem use.

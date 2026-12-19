@@ -3,6 +3,7 @@ package app.tankfree
 import android.content.Context
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -27,6 +28,8 @@ object UpdateChecker {
         val tag: String,
         val version: String,
         val apkUrl: String?,
+        val apkName: String?,
+        val apkSize: Long,
         val notes: String?,
     )
 
@@ -34,6 +37,7 @@ object UpdateChecker {
         return try {
             val c = URL(LATEST_URL).openConnection() as HttpURLConnection
             c.requestMethod = "GET"
+            c.instanceFollowRedirects = true
             c.connectTimeout = 15_000
             c.readTimeout = 15_000
             c.setRequestProperty("Accept", "application/vnd.github+json")
@@ -49,22 +53,44 @@ object UpdateChecker {
             val root = JSONObject(body)
             val tag = root.optString("tag_name").takeIf { it.isNotBlank() }
                 ?: return null
+            val version = tag.trimStart('v', 'V')
             var apkUrl: String? = null
+            var apkName: String? = null
+            var apkSize = 0L
             val assets = root.optJSONArray("assets")
             if (assets != null) {
+                // Asset exato da versão primeiro, igual ao PairFree:
+                // pegar o primeiro .apk qualquer pode baixar arquivo
+                // errado se a release um dia tiver mais de um.
+                val wanted = "tankfree-$version.apk"
+                var fallback: JSONObject? = null
                 for (i in 0 until assets.length()) {
                     val a = assets.getJSONObject(i)
-                    if (a.optString("name").endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = a.optString("browser_download_url")
-                            .takeIf { it.isNotBlank() }
+                    val name = a.optString("name")
+                    if (name == wanted) {
+                        fallback = a
                         break
                     }
+                    if (fallback == null &&
+                        name.endsWith(".apk", ignoreCase = true)
+                    ) {
+                        fallback = a
+                    }
+                }
+                if (fallback != null) {
+                    apkName = fallback.optString("name")
+                        .takeIf { it.isNotBlank() }
+                    apkUrl = fallback.optString("browser_download_url")
+                        .takeIf { it.startsWith("https://") }
+                    apkSize = fallback.optLong("size", 0L)
                 }
             }
             Release(
                 tag = tag,
-                version = tag.trimStart('v', 'V'),
+                version = version,
                 apkUrl = apkUrl,
+                apkName = apkName,
+                apkSize = apkSize,
                 notes = root.optString("body").takeIf { it.isNotBlank() },
             )
         } catch (_: Exception) {
@@ -94,29 +120,87 @@ object UpdateChecker {
         return 0
     }
 
-    fun downloadApk(ctx: Context, release: Release): File? {
-        val url = release.apkUrl ?: return null
-        return try {
-            val c = URL(url).openConnection() as HttpURLConnection
+    /**
+     * Baixa o APK da release com progresso. Erro sobe com motivo
+     * em português, nada é engolido: quem chama mostra e oferece
+     * tentar de novo. Arquivo parcial nunca vira instalável.
+     */
+    fun downloadApk(
+        ctx: Context,
+        release: Release,
+        onProgress: (Int?) -> Unit,
+    ): File {
+        val url = release.apkUrl
+            ?: throw IOException("A versão nova não trouxe APK para baixar.")
+        val name = release.apkName ?: "tankfree-${release.version}.apk"
+        val dir = File(ctx.cacheDir, "update").apply { mkdirs() }
+        val partial = File(dir, "$name.part")
+        val out = File(dir, name)
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
             c.requestMethod = "GET"
+            // O GitHub responde 302 para o armazenamento do asset:
+            // seguir o redirecionamento explicitamente, igual ao
+            // PairFree, sem depender do padrão da plataforma.
+            c.instanceFollowRedirects = true
             c.connectTimeout = 15_000
             c.readTimeout = 120_000
             c.setRequestProperty(
                 "User-Agent", "TankFree/${BuildConfig.VERSION_NAME} (Android)"
             )
-            if (c.responseCode != 200) {
-                c.disconnect()
-                return null
+            if (c.responseCode !in 200..299) {
+                throw IOException(
+                    "O GitHub respondeu ${c.responseCode} ao baixar a atualização."
+                )
             }
-            val dir = File(ctx.cacheDir, "update").apply { mkdirs() }
-            val out = File(dir, "tankfree-${release.tag}.apk")
+            val total = if (release.apkSize > 0) release.apkSize
+                else c.contentLengthLong
+            var copied = 0L
+            var shown: Int? = null
+            onProgress(null)
             c.inputStream.use { input ->
-                out.outputStream().use { output -> input.copyTo(output) }
+                partial.outputStream().use { output ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        copied += read
+                        val percent = if (total > 0) {
+                            ((copied * 100) / total).toInt().coerceIn(0, 100)
+                        } else {
+                            null
+                        }
+                        if (percent != shown) {
+                            shown = percent
+                            onProgress(percent)
+                        }
+                    }
+                }
             }
+            if (copied <= 0L) {
+                throw IOException("O download veio vazio.")
+            }
+            if (release.apkSize > 0 && copied != release.apkSize) {
+                throw IOException(
+                    "O download parou no meio: $copied de ${release.apkSize} bytes."
+                )
+            }
+            if (out.exists() && !out.delete()) {
+                throw IOException("Não consegui substituir o download antigo.")
+            }
+            if (!partial.renameTo(out)) {
+                throw IOException("Não consegui concluir o download.")
+            }
+            return out
+        } catch (e: IOException) {
+            partial.delete()
+            throw e
+        } catch (e: Exception) {
+            partial.delete()
+            throw IOException(e.message ?: "Falha de rede ao baixar.", e)
+        } finally {
             c.disconnect()
-            if (out.length() > 0) out else null
-        } catch (_: Exception) {
-            null
         }
     }
 

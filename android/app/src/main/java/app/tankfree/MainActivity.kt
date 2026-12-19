@@ -33,6 +33,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -150,6 +151,21 @@ class MainActivity : Activity() {
     // aparelho, por slot. O pedal não guarda nome nenhum.
     private val localNames = mutableMapOf<Int, String>()
     private var dropRetryUsed = false
+
+    // Estado real guardado ao entrar na demonstração, para sair
+    // dela voltar exatamente ao que estava na tela.
+    private var preDemoSource: Source? = null
+    private var preDemoName = ""
+    private var preDemoSlot = 6
+    private var preDemoBytes: IntArray? = null
+    private var preDemoOriginal: IntArray? = null
+    private var preDemoBank: List<IntArray?>? = null
+    private var preDemoBankWarning: String? = null
+
+    // APK já baixado esperando a permissão de instalar: ao voltar
+    // da tela do Android com a permissão dada, o instalador abre
+    // sozinho, sem baixar de novo nem perder o arquivo.
+    private var pendingInstallFile: File? = null
     private var destroying = false
 
     private lateinit var ble: BleClient
@@ -241,6 +257,22 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        val file = pendingInstallFile
+        if (file != null && file.exists() && ApkInstaller.canInstall(this)) {
+            pendingInstallFile = null
+            if (!ApkInstaller.installApk(this, file)) {
+                Toast.makeText(
+                    this,
+                    "APK baixado, mas o instalador não abriu. " +
+                        "Toque em Procurar atualização para tentar de novo.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+
     override fun onDestroy() {
         destroying = true
         ble.disconnect()
@@ -264,7 +296,10 @@ class MainActivity : Activity() {
     @Deprecated("voltar tratado aqui")
     override fun onBackPressed() {
         // Voltar navega dentro do app e só fecha no fim da pilha.
-        if (tabHistory.isNotEmpty()) {
+        // Na demonstração, o voltar sai dela antes de tudo.
+        if (demo) {
+            closeDemo()
+        } else if (tabHistory.isNotEmpty()) {
             tab = tabHistory.removeAt(tabHistory.lastIndex)
             render()
         } else if (tab != "Pedal") {
@@ -285,6 +320,15 @@ class MainActivity : Activity() {
 
     /** Demonstração só por botão explícito em Ajustes. */
     private fun openDemo() {
+        if (!demo) {
+            preDemoSource = source
+            preDemoName = presetName
+            preDemoSlot = slotIndex
+            preDemoBytes = presetBytes.copyOf()
+            preDemoOriginal = originalBytes?.copyOf()
+            preDemoBank = bankPresets
+            preDemoBankWarning = bankWarning
+        }
         val out = RustCore.command(JSONObject().put("cmd", "demo_preset"))
         if (out.optBoolean("ok")) {
             presetBytes = jsonBytes(out.getJSONObject("preset").getJSONArray("bytes"))
@@ -296,6 +340,34 @@ class MainActivity : Activity() {
         bankWarning = null
         source = Source.DEMO
         goTab("Pedal")
+    }
+
+    /**
+     * Sai da demonstração e volta ao estado real anterior:
+     * pedal conectado, último preset lido, biblioteca ou
+     * desconectado, sem perder nada do que estava na tela.
+     */
+    private fun closeDemo() {
+        if (!demo) return
+        val before = preDemoSource
+        presetName = preDemoName
+        slotIndex = preDemoSlot
+        preDemoBytes?.let { presetBytes = it.copyOf() }
+        originalBytes = preDemoOriginal?.copyOf()
+        bankPresets = preDemoBank
+        bankWarning = preDemoBankWarning
+        source = when {
+            before == Source.PEDAL && ble.ready -> Source.PEDAL
+            before == Source.PEDAL ->
+                if (loadLastRead()) Source.MEMORIA else Source.DESCONECTADO
+            before != null -> before
+            loadLastRead() -> Source.MEMORIA
+            else -> Source.DESCONECTADO
+        }
+        preDemoSource = null
+        tabHistory.clear()
+        tab = "Pedal"
+        render()
     }
 
     /**
@@ -761,6 +833,24 @@ class MainActivity : Activity() {
             setPadding(dp(10), dp(6), dp(10), dp(6))
         }
         row.addView(pill)
+        if (demo) {
+            // Saída da demonstração sempre visível no topo, no
+            // celular e no tablet, nos dois modos escuros.
+            val exit = text("Sair da demonstração", 12f, Color.WHITE, bold = true)
+                .apply {
+                    background = rounded(red, 999)
+                    setPadding(dp(12), dp(7), dp(12), dp(7))
+                    contentDescription = "Sair da demonstração"
+                    setOnClickListener { closeDemo() }
+                }
+            row.addView(
+                exit,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(dp(8), 0, 0, 0) },
+            )
+        }
         return row
     }
 
@@ -3447,9 +3537,15 @@ class MainActivity : Activity() {
                 muted,
             ).apply { setPadding(0, 0, 0, dp(4)) },
         )
-        column.addView(bigButton("Ver demonstração", primary = false) {
-            openDemo()
-        })
+        if (demo) {
+            column.addView(bigButton("Sair da demonstração", primary = true) {
+                closeDemo()
+            })
+        } else {
+            column.addView(bigButton("Ver demonstração", primary = false) {
+                openDemo()
+            })
+        }
         column.addView(text("Apoie o projeto", 16f, redSoft, bold = true).apply {
             setPadding(0, dp(14), 0, dp(6))
         })
@@ -3988,19 +4084,31 @@ class MainActivity : Activity() {
     }
 
     private fun checkUpdate(manual: Boolean) {
+        if (manual) {
+            Toast.makeText(
+                this, "Procurando atualização.", Toast.LENGTH_SHORT
+            ).show()
+        }
         Thread {
             val release = UpdateChecker.latest()
-            UpdateChecker.markChecked(this)
+            if (release != null) UpdateChecker.markChecked(this)
             runOnUiThread {
                 when {
                     release == null -> {
                         if (manual) {
-                            Toast.makeText(
-                                this,
-                                "Não consegui checar atualização agora. " +
-                                    "Você está na versão ${BuildConfig.VERSION_NAME}.",
-                                Toast.LENGTH_LONG,
-                            ).show()
+                            AlertDialog.Builder(this)
+                                .setTitle("Não consegui checar")
+                                .setMessage(
+                                    "Não consegui checar atualização agora. " +
+                                        "Você está na versão " +
+                                        "${BuildConfig.VERSION_NAME}. " +
+                                        "Confira a conexão e tente de novo."
+                                )
+                                .setPositiveButton("Tentar de novo") { _, _ ->
+                                    checkUpdate(manual = true)
+                                }
+                                .setNegativeButton("Fechar", null)
+                                .show()
                         }
                     }
                     UpdateChecker.isNewer(BuildConfig.VERSION_NAME, release.version) -> {
@@ -4028,31 +4136,102 @@ class MainActivity : Activity() {
 
     private fun downloadAndInstall(release: UpdateChecker.Release) {
         if (release.apkUrl == null) {
-            Toast.makeText(
-                this,
-                "A versão nova não trouxe APK para baixar.",
-                Toast.LENGTH_LONG,
-            ).show()
+            AlertDialog.Builder(this)
+                .setTitle("Sem APK na versão nova")
+                .setMessage(
+                    "A versão ${release.tag} não trouxe APK para baixar. " +
+                        "Tente de novo mais tarde."
+                )
+                .setPositiveButton("Tentar de novo") { _, _ ->
+                    checkUpdate(manual = true)
+                }
+                .setNegativeButton("Fechar", null)
+                .show()
             return
         }
-        Toast.makeText(this, "Baixando a atualização.", Toast.LENGTH_SHORT).show()
+        val bar = ProgressBar(
+            this, null, android.R.attr.progressBarStyleHorizontal
+        ).apply {
+            max = 100
+            isIndeterminate = true
+        }
+        val label = text("Baixando a versão ${release.tag}.", 14f, paper)
+            .apply { setPadding(0, 0, 0, dp(10)) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(18), dp(22), dp(8))
+            addView(label)
+            addView(bar)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Atualização")
+            .setView(box)
+            .setCancelable(false)
+            .show()
         Thread {
-            val file = UpdateChecker.downloadApk(this, release)
-            runOnUiThread {
-                if (file == null) {
-                    Toast.makeText(
-                        this,
-                        "O download da atualização falhou. Tente de novo em Ajustes.",
-                        Toast.LENGTH_LONG,
-                    ).show()
-                } else if (!ApkInstaller.installApk(this, file)) {
-                    Toast.makeText(
-                        this,
-                        "APK baixado, mas o instalador não abriu.",
-                        Toast.LENGTH_LONG,
-                    ).show()
+            try {
+                val file = UpdateChecker.downloadApk(this, release) { percent ->
+                    runOnUiThread {
+                        if (percent == null) {
+                            bar.isIndeterminate = true
+                            label.text = "Baixando a versão ${release.tag}."
+                        } else {
+                            bar.isIndeterminate = false
+                            bar.progress = percent
+                            label.text =
+                                "Baixando a versão ${release.tag}: $percent%."
+                        }
+                    }
+                }
+                runOnUiThread {
+                    dialog.dismiss()
+                    installDownloaded(release, file)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    dialog.dismiss()
+                    AlertDialog.Builder(this)
+                        .setTitle("O download falhou")
+                        .setMessage(
+                            (e.message ?: "Falha ao baixar a atualização.") +
+                                " Nada foi instalado e a versão atual " +
+                                "continua funcionando."
+                        )
+                        .setPositiveButton("Tentar de novo") { _, _ ->
+                            downloadAndInstall(release)
+                        }
+                        .setNegativeButton("Fechar", null)
+                        .show()
                 }
             }
         }.start()
+    }
+
+    /** Abre o instalador, ou pede a permissão e retoma ao voltar. */
+    private fun installDownloaded(release: UpdateChecker.Release, file: File) {
+        if (!ApkInstaller.canInstall(this)) {
+            pendingInstallFile = file
+            Toast.makeText(
+                this,
+                "APK da versão ${release.tag} baixado. Permita instalar " +
+                    "apps desta fonte e o instalador abre ao voltar.",
+                Toast.LENGTH_LONG,
+            ).show()
+            ApkInstaller.requestPermission(this)
+            return
+        }
+        if (!ApkInstaller.installApk(this, file)) {
+            AlertDialog.Builder(this)
+                .setTitle("O instalador não abriu")
+                .setMessage(
+                    "O APK da versão ${release.tag} baixou, mas o " +
+                        "instalador do Android não abriu."
+                )
+                .setPositiveButton("Tentar de novo") { _, _ ->
+                    installDownloaded(release, file)
+                }
+                .setNegativeButton("Fechar", null)
+                .show()
+        }
     }
 }
