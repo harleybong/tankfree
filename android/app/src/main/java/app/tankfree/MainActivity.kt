@@ -23,6 +23,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -573,7 +574,7 @@ class MainActivity : Activity() {
     }
 
     private inner class KnobView(
-        private val fraction: Float,
+        var fraction: Float,
         private val sizeDp: Int = 52,
     ) : View(this) {
         private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1161,12 +1162,26 @@ class MainActivity : Activity() {
             alpha = if (off) 0.45f else 1f
         }
         box.addView(text(block.title, if (wide()) 15f else 12f, paper, bold = true, spacing = 0.08f))
-        box.addView(text(block.label, if (wide()) 14f else 11f, redSoft).apply {
-            setPadding(0, dp(2), 0, dp(4))
+        val labelView = text(block.label, if (wide()) 14f else 11f, redSoft).apply {
+            setPadding(dp(6), dp(2), dp(6), dp(4))
             gravity = Gravity.CENTER
-        })
+            isClickable = true
+            contentDescription = "Digitar valor de ${block.title}"
+            setOnClickListener {
+                if (source != Source.MEMORIA && source != Source.DESCONECTADO) {
+                    // Amp se digita de 1 a 9, como aparece na tela.
+                    if (block.byteIndex == 5) {
+                        editValue(block.title, block.byteIndex, 1, 9) { it - 1 }
+                    } else {
+                        editValue(block.title, block.byteIndex, 0, block.max) { it }
+                    }
+                }
+            }
+        }
+        box.addView(labelView)
         val knob = KnobView(block.fraction, if (wide()) 76 else 52)
         box.addView(knob)
+        var startX = 0f
         var startY = 0f
         var startValue = 0
         var moved = false
@@ -1174,32 +1189,50 @@ class MainActivity : Activity() {
             if (source == Source.MEMORIA || source == Source.DESCONECTADO) {
                 return@setOnTouchListener false
             }
-            when (event.action) {
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    // Trava a rolagem da tela até soltar o botão,
+                    // para diminuir não descer a página junto.
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    startX = event.x
                     startY = event.y
                     startValue = presetBytes[block.byteIndex]
                     moved = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val delta = ((startY - event.y) / dp(2)).toInt()
+                    // Vertical muda o valor, para cima sobe e
+                    // para baixo desce na mesma sensibilidade.
+                    // Afastar o dedo para o lado vira ajuste fino.
+                    val fine = kotlin.math.abs(event.x - startX) > dp(72)
+                    val step = if (fine) dp(8).toFloat() else dp(2).toFloat()
+                    val delta = kotlin.math.round((startY - event.y) / step).toInt()
                     if (delta != 0) moved = true
                     val next = (startValue + delta).coerceIn(0, block.max)
                     if (next != presetBytes[block.byteIndex]) {
                         presetBytes[block.byteIndex] = next
-                        render()
+                        // Atualiza só este bloco durante o arrasto.
+                        // Redesenhar a tela inteira aqui quebrava
+                        // o gesto e devolvia o toque para a rolagem.
+                        knob.fraction = if (block.max == 0) 0f else next / block.max.toFloat()
+                        knob.invalidate()
+                        labelView.text = blocks().first { it.title == block.title }.label
                     }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved && block.switchIndex != null) {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                    if (event.actionMasked == MotionEvent.ACTION_UP &&
+                        !moved && block.switchIndex != null
+                    ) {
                         val i = block.switchIndex
                         presetBytes[i] = if (presetBytes[i] == 0) 1 else 0
-                        render()
                         sendLive(switchIndex = i)
                     } else if (moved && presetBytes[block.byteIndex] != startValue) {
+                        if (block.byteIndex == 5) presetBytes[0] = 1
                         sendLive(switchIndex = null)
                     }
+                    if (moved || block.switchIndex != null) render()
                     v.performClick()
                     true
                 }
@@ -1207,6 +1240,60 @@ class MainActivity : Activity() {
             }
         }
         return box
+    }
+
+    /** Digitar o número do parâmetro tocando no valor. */
+    private fun editValue(
+        title: String,
+        byteIndex: Int,
+        min: Int,
+        max: Int,
+        toByte: (Int) -> Int,
+    ) {
+        val current = if (byteIndex == 5) presetBytes[byteIndex] + 1 else presetBytes[byteIndex]
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(current.toString())
+            setSelection(text.length)
+            hint = "$min a $max"
+            setTextColor(paper)
+            setHintTextColor(muted)
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(text("Valor de $min a $max", 13f, subText))
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(box)
+            .setPositiveButton("Aplicar") { _, _ ->
+                val typed = input.text.toString().trim().toIntOrNull()
+                if (typed == null) {
+                    Toast.makeText(
+                        this,
+                        "Digite um número de $min a $max. Nada mudou.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    return@setPositiveButton
+                }
+                val limited = typed.coerceIn(min, max)
+                if (limited != typed) {
+                    Toast.makeText(
+                        this,
+                        "Valor limitado para $limited, faixa de $min a $max.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+                presetBytes[byteIndex] = toByte(limited).coerceIn(0, 127)
+                if (byteIndex == 5) presetBytes[0] = 1
+                sendLive(switchIndex = null)
+                render()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+        input.requestFocus()
     }
 
     /**
@@ -1539,7 +1626,17 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(dp(118), ViewGroup.LayoutParams.WRAP_CONTENT),
         )
         val value = text(valueLabel(presetBytes[byteIndex]), 13f, redSoft, bold = true)
-            .apply { gravity = Gravity.END }
+            .apply {
+                gravity = Gravity.END
+                isClickable = true
+                setPadding(dp(6), dp(6), dp(2), dp(6))
+                contentDescription = "Digitar valor de $label"
+                setOnClickListener {
+                    if (source != Source.MEMORIA && source != Source.DESCONECTADO) {
+                        editValue(label, byteIndex, 0, 127) { it }
+                    }
+                }
+            }
         val bar = SeekBar(this).apply {
             max = 127
             progress = presetBytes[byteIndex]
@@ -1556,9 +1653,12 @@ class MainActivity : Activity() {
                     value.text = valueLabel(progress)
                 }
 
-                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                    seekBar?.parent?.requestDisallowInterceptTouchEvent(true)
+                }
 
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    seekBar?.parent?.requestDisallowInterceptTouchEvent(false)
                     sendLive(switchIndex = null)
                     render()
                 }
@@ -1852,7 +1952,7 @@ class MainActivity : Activity() {
     }
 
     private fun chainHint(): View = text(
-        "Arraste um bloco para ajustar. Toque para ligar ou desligar Amp, Mod, Delay e Reverb.",
+        "Arraste um bloco para ajustar, afastando o dedo para o lado vira ajuste fino. Toque no número para digitar. Toque no bloco para ligar ou desligar Amp, Mod, Delay e Reverb.",
         if (wide()) 14f else 12f,
         muted,
     ).apply { setPadding(dp(4), dp(8), dp(4), 0) }
