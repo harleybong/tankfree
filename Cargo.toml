@@ -3,7 +3,7 @@ members = ["core", "android-jni"]
 resolver = "2"
 
 [workspace.package]
-version = "1.0.5"
+version = "1.0.6"
 edition = "2021"
 license = "MIT"
 
@@ -12,4 +12,6 @@ lto = "fat"
 codegen-units = 1
 strip = true
 opt-level = "s"
-panic = "abort"
+# unwind para o catch_unwind da ponte JNI valer de verdade:
+# panic no núcleo vira erro tratado, nunca abort do processo.
+panic = "unwind"

@@ -28,9 +28,15 @@ object RustCore {
             return JSONObject().put("ok", false)
                 .put("error", "núcleo Rust não carregou neste aparelho")
         }
-        val out = nativeCommand(json.toString())
-            ?: return JSONObject().put("ok", false)
+        val out = try {
+            nativeCommand(json.toString())
+        } catch (_: Throwable) {
+            // Erro de ligação nativa vira resposta de erro, nunca
+            // crash na thread da fila ou da tela.
+            return JSONObject().put("ok", false)
                 .put("error", "núcleo Rust não respondeu")
+        } ?: return JSONObject().put("ok", false)
+            .put("error", "núcleo Rust não respondeu")
         return try {
             JSONObject(out)
         } catch (_: Exception) {
@@ -39,5 +45,13 @@ object RustCore {
     }
 
     fun version(): String =
-        if (available) nativeVersion() ?: "?" else "indisponível"
+        if (available) {
+            try {
+                nativeVersion() ?: "?"
+            } catch (_: Throwable) {
+                "indisponível"
+            }
+        } else {
+            "indisponível"
+        }
 }

@@ -177,8 +177,9 @@ class BleClient(
         key: String?,
         label: String,
         work: () -> T,
+        coalesceCallbacks: Boolean = false,
         onDone: (Result<T>) -> Unit,
-    ) = queue.enqueue(key, label, work, onDone)
+    ) = queue.enqueue(key, label, work, coalesceCallbacks, onDone)
 
     /**
      * Prioridade alta só durante leitura e gravação, como na
@@ -666,8 +667,13 @@ class BleClient(
         rxBytes = 0
         pendingReply = null
         val latch = CountDownLatch(1)
-        pendingLatch = latch
-        synchronized(rxBuffer) { rxBuffer.clear() }
+        // Armar a trava e limpar o buffer no mesmo lock da
+        // notificação: resposta atrasada não completa este
+        // pedido com quadro velho.
+        synchronized(rxBuffer) {
+            rxBuffer.clear()
+            pendingLatch = latch
+        }
         try {
         // Quadro maior que o MTU vai em pedaços seguidos, como na
         // fonte aberta. Os quadros desta versão cabem num envio
@@ -1031,7 +1037,7 @@ class BleClient(
         switchIndex: Int?,
         onDone: (Result<Unit>) -> Unit,
     ) {
-        enqueue(if (switchIndex != null) "live-chave-$switchIndex" else "live-botoes", "ajuste ao vivo", work = {
+        enqueue(if (switchIndex != null) "live-chave-$switchIndex" else "live-botoes", "ajuste ao vivo", coalesceCallbacks = true, work = {
             try {
                 requireReady("editar")
                 if (switchIndex != null) {
@@ -1057,7 +1063,7 @@ class BleClient(
 
     /** Desfazer ao vivo por completo: chaves, botões e LED. */
     fun restoreLive(preset: ByteArray, onDone: (Result<Unit>) -> Unit) {
-        enqueue("live-desfazer", "desfazer ao vivo", work = {
+        enqueue("live-desfazer", "desfazer ao vivo", coalesceCallbacks = true, work = {
             try {
                 requireReady("desfazer")
                 for (i in 0..3) {
@@ -1089,7 +1095,7 @@ class BleClient(
 
     /** Cor do LED ao vivo, escrita volátil já provada. */
     fun writeLed(preset: ByteArray, onDone: (Result<Unit>) -> Unit) {
-        enqueue("live-led", "cor do LED", work = {
+        enqueue("live-led", "cor do LED", coalesceCallbacks = true, work = {
             try {
                 requireReady("mudar a cor do LED")
                 writeFrame(

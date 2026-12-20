@@ -136,6 +136,11 @@ class MainActivity : Activity() {
     private var diagnosticSaveScheduled = false
     private var logRenderScheduled = false
     private var pendingLiveAfterRead = false
+    private var draggingControl = false
+    private var renderPending = false
+    private var renderPosted = false
+    private var renderFailed = false
+    private var lastLiveToastAt = 0L
     private var pendingLedAfterRead = false
 
     // Diagnóstico compacto, igual ao padrão dos outros apps:
@@ -412,7 +417,7 @@ class MainActivity : Activity() {
             presetBytes = jsonBytes(item.getJSONArray("bytes"))
             originalBytes = presetBytes.copyOf()
             presetName = item.optString("nome", "Preset do pedal")
-            slotIndex = item.optInt("slot", 6)
+            slotIndex = item.optInt("slot", 6).coerceIn(0, 35)
             lastReadAt = item.optLong("quando", 0L)
             true
         } catch (_: Exception) {
@@ -524,7 +529,7 @@ class MainActivity : Activity() {
     }
 
     private fun jsonBytes(arr: JSONArray): IntArray =
-        IntArray(arr.length()) { arr.getInt(it) }
+        PresetGuard.normalize(IntArray(arr.length()) { arr.optInt(it, 0) })
 
     private fun bytesJson(bytes: IntArray): JSONArray {
         val arr = JSONArray()
@@ -543,7 +548,7 @@ class MainActivity : Activity() {
         ByteArray(bytes.size) { bytes[it].toByte() }
 
     private fun byteArrayToInts(bytes: ByteArray): IntArray =
-        IntArray(bytes.size) { bytes[it].toInt() and 0xFF }
+        PresetGuard.normalize(bytes)
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -653,6 +658,68 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
+        if (destroying) return
+        if (draggingControl) {
+            // Redesenhar no meio do arrasto troca a vista debaixo
+            // do dedo, inclusive com o estado da leitura chegando
+            // a cada seis presets. O desenho espera soltar.
+            renderPending = true
+            return
+        }
+        // Invariante dos seis blocos: sempre 21 bytes válidos.
+        presetBytes = PresetGuard.normalize(presetBytes)
+        originalBytes = originalBytes?.let { PresetGuard.normalize(it) }
+        slotIndex = slotIndex.coerceIn(0, 35)
+        try {
+            renderInternal()
+            renderFailed = false
+        } catch (e: Throwable) {
+            try {
+                addDiagnostic("Erro ao desenhar a tela: ${e.message}")
+            } catch (_: Throwable) {
+            }
+            if (!renderFailed) {
+                renderFailed = true
+                try {
+                    setContentView(
+                        text(
+                            "Algo falhou ao desenhar a tela. Feche e abra o TankFree, o diagnóstico guardou o motivo.",
+                            16f,
+                            paper,
+                        ).apply { setPadding(dp(24), dp(48), dp(24), dp(24)) },
+                    )
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    /** Redesenho depois do gesto, nunca no meio do toque. */
+    private fun postRender() {
+        if (renderPosted) return
+        renderPosted = true
+        window.decorView.post {
+            renderPosted = false
+            if (!destroying) render()
+        }
+    }
+
+    private fun safeToast(msg: String, long: Boolean = true) {
+        try {
+            Toast.makeText(
+                this,
+                I18n.tr(msg),
+                if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT,
+            ).show()
+        } catch (_: Throwable) {
+            try {
+                addDiagnostic(msg)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun renderInternal() {
         // Callback atrasado depois de fechar o app não redesenha
         // janela morta nem vira crash.
         if (destroying) return
@@ -1131,15 +1198,15 @@ class MainActivity : Activity() {
         localNames[slot] ?: "Preset %s do pedal".format(slotLabel(slot))
 
     private fun blocks(): List<Block> {
-        val b = presetBytes
+        val b = PresetGuard.normalize(presetBytes)
         fun typed(field: String, raw: Int): String {
             val names = when (field) {
                 "mod" -> listOf("chorus", "phaser", "tremolo")
                 "delay" -> listOf("analog", "tape", "dual")
                 else -> listOf("sala", "mola", "nuvem")
             }
-            val zone = minOf(raw / 44, 2)
-            val pos = raw % 44
+            val zone = PresetGuard.typedZone(raw)
+            val pos = PresetGuard.typedPosition(raw)
             return if (pos >= 40 && zone < 2) {
                 "${names[zone]} (zona morta)"
             } else if (demo && field == "mod" && raw == 20) {
@@ -1185,7 +1252,8 @@ class MainActivity : Activity() {
     }
 
     private fun blockView(block: Block): View {
-        val off = block.switchIndex != null && presetBytes[block.switchIndex] == 0
+        val off = block.switchIndex != null &&
+            PresetGuard.normalize(presetBytes)[block.switchIndex] == 0
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -1225,54 +1293,100 @@ class MainActivity : Activity() {
             if (source == Source.MEMORIA || source == Source.DESCONECTADO) {
                 return@setOnTouchListener false
             }
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    // Trava a rolagem da tela até soltar o botão,
-                    // para diminuir não descer a página junto.
-                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                    startX = event.x
-                    startY = event.y
-                    startValue = presetBytes[block.byteIndex]
-                    moved = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    // Vertical muda o valor, para cima sobe e
-                    // para baixo desce na mesma sensibilidade.
-                    // Afastar o dedo para o lado vira ajuste fino.
-                    val fine = kotlin.math.abs(event.x - startX) > dp(72)
-                    val step = if (fine) dp(8).toFloat() else dp(2).toFloat()
-                    val delta = kotlin.math.round((startY - event.y) / step).toInt()
-                    if (delta != 0) moved = true
-                    val next = (startValue + delta).coerceIn(0, block.max)
-                    if (next != presetBytes[block.byteIndex]) {
-                        presetBytes[block.byteIndex] = next
-                        // Atualiza só este bloco durante o arrasto.
-                        // Redesenhar a tela inteira aqui quebrava
-                        // o gesto e devolvia o toque para a rolagem.
-                        knob.fraction = if (block.max == 0) 0f else next / block.max.toFloat()
-                        knob.invalidate()
-                        labelView.text = I18n.tr(blocks().first { it.title == block.title }.label)
+            try {
+                presetBytes = PresetGuard.normalize(presetBytes)
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        // Trava a rolagem da tela até soltar o
+                        // botão, para diminuir não descer a página.
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        draggingControl = true
+                        startX = event.x
+                        startY = event.y
+                        startValue = presetBytes[block.byteIndex]
+                            .coerceIn(0, block.max)
+                        moved = false
+                        true
                     }
-                    true
+                    MotionEvent.ACTION_MOVE -> {
+                        // Vertical muda o valor, para cima sobe e
+                        // para baixo desce na mesma sensibilidade.
+                        // Afastar o dedo para o lado vira ajuste
+                        // fino. A conta é limitada e testada fora
+                        // do aparelho, coordenada inválida não
+                        // vira salto nem exceção.
+                        val next = PresetGuard.knobNext(
+                            startValue, startX, startY,
+                            event.x, event.y,
+                            dp(72).toFloat(), dp(2).toFloat(),
+                            dp(8).toFloat(), block.max,
+                        )
+                        if (next != startValue) moved = true
+                        if (next != presetBytes[block.byteIndex]) {
+                            presetBytes[block.byteIndex] = next
+                            // Atualiza só este bloco no arrasto.
+                            knob.fraction = if (block.max == 0) {
+                                0f
+                            } else {
+                                next / block.max.toFloat()
+                            }
+                            knob.invalidate()
+                            val label = blocks()
+                                .firstOrNull { it.title == block.title }
+                                ?.label ?: next.toString()
+                            labelView.text = I18n.tr(label)
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                        draggingControl = false
+                        if (event.actionMasked == MotionEvent.ACTION_UP &&
+                            !moved && block.switchIndex != null
+                        ) {
+                            val i = block.switchIndex
+                            presetBytes[i] =
+                                if (presetBytes[i] == 0) 1 else 0
+                            sendLive(switchIndex = i)
+                        } else if (moved &&
+                            presetBytes[block.byteIndex] != startValue
+                        ) {
+                            if (block.byteIndex == 5) presetBytes[0] = 1
+                            sendLive(switchIndex = null)
+                        }
+                        v.performClick()
+                        // Redesenha depois que o toque termina de
+                        // ser entregue, nunca trocando a vista no
+                        // meio do gesto.
+                        if (moved || block.switchIndex != null ||
+                            renderPending
+                        ) {
+                            renderPending = false
+                            postRender()
+                        }
+                        true
+                    }
+                    else -> false
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            } catch (e: Throwable) {
+                // Gesto nenhum derruba o app: solta a trava,
+                // guarda o motivo e avisa uma vez.
+                draggingControl = false
+                try {
                     v.parent?.requestDisallowInterceptTouchEvent(false)
-                    if (event.actionMasked == MotionEvent.ACTION_UP &&
-                        !moved && block.switchIndex != null
-                    ) {
-                        val i = block.switchIndex
-                        presetBytes[i] = if (presetBytes[i] == 0) 1 else 0
-                        sendLive(switchIndex = i)
-                    } else if (moved && presetBytes[block.byteIndex] != startValue) {
-                        if (block.byteIndex == 5) presetBytes[0] = 1
-                        sendLive(switchIndex = null)
-                    }
-                    if (moved || block.switchIndex != null) render()
-                    v.performClick()
-                    true
+                } catch (_: Throwable) {
                 }
-                else -> false
+                try {
+                    addDiagnostic(
+                        "Erro ao ajustar ${block.title}: ${e.message}",
+                    )
+                } catch (_: Throwable) {
+                }
+                safeToast(
+                    "Não consegui ajustar ${block.title}: ${e.message}",
+                )
+                postRender()
+                true
             }
         }
         return box
@@ -1286,6 +1400,7 @@ class MainActivity : Activity() {
         max: Int,
         toByte: (Int) -> Int,
     ) {
+        presetBytes = PresetGuard.normalize(presetBytes)
         val current = if (byteIndex == 5) presetBytes[byteIndex] + 1 else presetBytes[byteIndex]
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
@@ -1301,35 +1416,36 @@ class MainActivity : Activity() {
             addView(text("Valor de $min a $max", 13f, subText))
             addView(input)
         }
-        AlertDialog.Builder(this)
-            .setTitle(I18n.tr(title))
-            .setView(box)
-            .setPositiveButton(I18n.tr("Aplicar")) { _, _ ->
-                val typed = input.text.toString().trim().toIntOrNull()
-                if (typed == null) {
-                    Toast.makeText(
-                        this,
-                        I18n.tr("Digite um número de $min a $max. Nada mudou."),
-                        Toast.LENGTH_LONG,
-                    ).show()
-                    return@setPositiveButton
+        try {
+            if (!isFinishing && !isDestroyed) {
+                val dialog = AlertDialog.Builder(this)
+                dialog.setTitle(I18n.tr(title))
+                dialog.setView(box)
+                dialog.setPositiveButton(I18n.tr("Aplicar")) { _, _ ->
+                    val typed = input.text.toString().trim().toIntOrNull()
+                    if (typed == null) {
+                        safeToast("Digite um número de $min a $max. Nada mudou.")
+                    } else {
+                        val limited = typed.coerceIn(min, max)
+                        if (limited != typed) {
+                            safeToast("Valor limitado para $limited, faixa de $min a $max.")
+                        }
+                        presetBytes = PresetGuard.normalize(presetBytes)
+                        presetBytes[byteIndex] =
+                            toByte(limited).coerceIn(0, 127)
+                        if (byteIndex == 5) presetBytes[0] = 1
+                        sendLive(switchIndex = null)
+                        postRender()
+                    }
                 }
-                val limited = typed.coerceIn(min, max)
-                if (limited != typed) {
-                    Toast.makeText(
-                        this,
-                        I18n.tr("Valor limitado para $limited, faixa de $min a $max."),
-                        Toast.LENGTH_LONG,
-                    ).show()
-                }
-                presetBytes[byteIndex] = toByte(limited).coerceIn(0, 127)
-                if (byteIndex == 5) presetBytes[0] = 1
-                sendLive(switchIndex = null)
-                render()
+                dialog.setNegativeButton(I18n.tr("Cancelar"), null)
+                dialog.show()
+                input.requestFocus()
             }
-            .setNegativeButton(I18n.tr("Cancelar"), null)
-            .show()
-        input.requestFocus()
+        } catch (e: Throwable) {
+            addDiagnostic("Erro ao abrir o campo de valor: ${e.message}")
+            safeToast("Não consegui abrir o campo de valor: ${e.message}")
+        }
     }
 
     /**
@@ -1346,14 +1462,23 @@ class MainActivity : Activity() {
             pendingLiveAfterRead = true
             return
         }
+        presetBytes = PresetGuard.normalize(presetBytes)
         ble.writeLive(bytesToByteArray(presetBytes), switchIndex) { result ->
             result.onFailure { e ->
-                Toast.makeText(
-                    this,
-                    I18n.tr("Não consegui enviar o ajuste ao pedal: ${e.message}. " +
-                        "A alteração continua na tela, sem gravar."),
-                    Toast.LENGTH_LONG,
-                ).show()
+                // Um aviso por vez: arrastar de novo com o pedal
+                // sem responder não empilha avisos na tela.
+                val now = System.currentTimeMillis()
+                if (now - lastLiveToastAt > 5_000L) {
+                    lastLiveToastAt = now
+                    safeToast(
+                        "Não consegui enviar o ajuste ao pedal: ${e.message}. " +
+                            "A alteração continua na tela, sem gravar.",
+                    )
+                } else {
+                    addDiagnostic(
+                        "Ajuste ao vivo não enviado: ${e.message}",
+                    )
+                }
             }
         }
     }
@@ -1668,7 +1793,11 @@ class MainActivity : Activity() {
             text(label, 13f, paper, bold = true),
             LinearLayout.LayoutParams(dp(118), ViewGroup.LayoutParams.WRAP_CONTENT),
         )
-        val value = text(valueLabel(presetBytes[byteIndex]), 13f, redSoft, bold = true)
+        presetBytes = PresetGuard.normalize(presetBytes)
+        val value = text(
+            valueLabel(presetBytes[byteIndex].coerceIn(0, 127)),
+            13f, redSoft, bold = true,
+        )
             .apply {
                 gravity = Gravity.END
                 isClickable = true
@@ -1682,7 +1811,7 @@ class MainActivity : Activity() {
             }
         val bar = SeekBar(this).apply {
             max = 127
-            progress = presetBytes[byteIndex]
+            progress = presetBytes[byteIndex].coerceIn(0, 127)
             progressTintList = ColorStateList.valueOf(red)
             thumbTintList = ColorStateList.valueOf(red)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -1692,18 +1821,30 @@ class MainActivity : Activity() {
                     fromUser: Boolean,
                 ) {
                     if (!fromUser) return
-                    presetBytes[byteIndex] = progress
-                    value.text = I18n.tr(valueLabel(progress))
+                    try {
+                        presetBytes = PresetGuard.normalize(presetBytes)
+                        presetBytes[byteIndex] = progress.coerceIn(0, 127)
+                        value.text = I18n.tr(
+                            valueLabel(progress.coerceIn(0, 127)),
+                        )
+                    } catch (e: Throwable) {
+                        addDiagnostic(
+                            "Erro ao ajustar $label: ${e.message}",
+                        )
+                    }
                 }
 
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                    draggingControl = true
                     seekBar?.parent?.requestDisallowInterceptTouchEvent(true)
                 }
 
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
                     seekBar?.parent?.requestDisallowInterceptTouchEvent(false)
+                    draggingControl = false
+                    renderPending = false
                     sendLive(switchIndex = null)
-                    render()
+                    postRender()
                 }
             })
         }
@@ -1978,8 +2119,8 @@ class MainActivity : Activity() {
         column.addView(
             paramRow("Mix do Delay", 13) { raw ->
                 val names = listOf("analog", "tape", "dual")
-                val zone = minOf(raw / 44, 2)
-                "${names[zone]} ${raw % 44 + 1}"
+                val zone = PresetGuard.typedZone(raw)
+                "${names[zone]} ${PresetGuard.typedPosition(raw) + 1}"
             },
         )
         column.addView(paramRow("Mix do Reverb", 16))
@@ -3962,9 +4103,7 @@ class MainActivity : Activity() {
                 val editedDuringRead = earlyBytes != null &&
                     !presetBytes.contentEquals(earlyBytes)
                 if (!bypassOn && !editedDuringRead) {
-                    presetBytes = IntArray(read.currentPreset.size) {
-                        read.currentPreset[it].toInt() and 0xFF
-                    }
+                    presetBytes = byteArrayToInts(read.currentPreset)
                     originalBytes = presetBytes.copyOf()
                 } else if (!bypassOn && editedDuringRead) {
                     // Ajuste feito enquanto os 36 liam fica na
@@ -3987,9 +4126,7 @@ class MainActivity : Activity() {
                 if (!bypassOn && !editedDuringRead) saveLastRead()
                 bankWarning = read.warning
                 bankPresets = read.storedPresets.map { piece ->
-                    piece?.let { bytes ->
-                        IntArray(bytes.size) { bytes[it].toInt() and 0xFF }
-                    }
+                    piece?.let { bytes -> byteArrayToInts(bytes) }
                 }
                 if (read.bankHex != null) {
                     // Backup local da leitura completa, para a

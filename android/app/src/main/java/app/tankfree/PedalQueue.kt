@@ -57,6 +57,7 @@ class PedalQueue(
         key: String?,
         label: String,
         work: () -> T,
+        coalesceCallbacks: Boolean = false,
         onDone: (Result<T>) -> Unit,
     ) {
         var queuedAt = -1
@@ -71,7 +72,17 @@ class PedalQueue(
                 val job = existing as Job<T>
                 job.label = label
                 job.work = work
+                if (coalesceCallbacks) {
+                    // Ajuste ao vivo repetido: só o aviso mais
+                    // novo interessa. Guardar todos fazia dezenas
+                    // de avisos caírem na tela de uma vez quando
+                    // o pedal demorava, até derrubar o app.
+                    job.callbacks.clear()
+                }
                 job.callbacks.add(onDone)
+                // Teto de segurança para qualquer chave: aviso
+                // antigo demais sai, a operação continua uma só.
+                while (job.callbacks.size > 8) job.callbacks.removeAt(0)
             } else {
                 pending.addLast(Job(key, label, work, mutableListOf(onDone)))
                 if (running != null || pending.size > 1) {
@@ -134,7 +145,15 @@ class PedalQueue(
                 job = pending.removeFirst()
                 running = job
             }
-            runJob(job)
+            try {
+                runJob(job)
+            } catch (e: Throwable) {
+                // Nem erro ao entregar resultado mata a fila.
+                try {
+                    onCallbackError(job.label, e)
+                } catch (_: Throwable) {
+                }
+            }
             synchronized(lock) {
                 if (running === job) running = null
             }
@@ -168,11 +187,17 @@ class PedalQueue(
                     try {
                         callback(result)
                     } catch (e: Throwable) {
-                        onCallbackError(job.label, e)
+                        try {
+                            onCallbackError(job.label, e)
+                        } catch (_: Throwable) {
+                        }
                     }
                 }
             } catch (e: Throwable) {
-                onCallbackError(job.label, e)
+                try {
+                    onCallbackError(job.label, e)
+                } catch (_: Throwable) {
+                }
             }
         }
     }

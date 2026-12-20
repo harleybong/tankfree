@@ -9,6 +9,13 @@ package app.tankfree
 internal object I18nData {
 
     val EN: Map<String, String> = mapOf(
+        "Algo falhou ao desenhar a tela. Feche e abra o TankFree, o diagnóstico guardou o motivo." to "Something failed while drawing the screen. Close and reopen TankFree, the diagnostics saved the reason.",
+        "Erro ao desenhar a tela: {0}" to "Error drawing the screen: {0}",
+        "Erro ao ajustar {0}: {1}" to "Error adjusting {0}: {1}",
+        "Não consegui ajustar {0}: {1}" to "Could not adjust {0}: {1}",
+        "Erro ao abrir o campo de valor: {0}" to "Error opening the value field: {0}",
+        "Não consegui abrir o campo de valor: {0}" to "Could not open the value field: {0}",
+        "Ajuste ao vivo não enviado: {0}" to "Live adjustment not sent: {0}",
         "Pedido de {0} entrou na fila do pedal, posição {1}." to "Request for {0} joined the pedal queue, position {1}.",
         "leitura do preset atual" to "current preset reading",
         "leitura dos 36 presets" to "36 preset reading",
@@ -601,6 +608,13 @@ internal object I18nData {
     )
 
     val ES: Map<String, String> = mapOf(
+        "Algo falhou ao desenhar a tela. Feche e abra o TankFree, o diagnóstico guardou o motivo." to "Algo falló al dibujar la pantalla. Cierra y abre TankFree, el diagnóstico guardó el motivo.",
+        "Erro ao desenhar a tela: {0}" to "Error al dibujar la pantalla: {0}",
+        "Erro ao ajustar {0}: {1}" to "Error al ajustar {0}: {1}",
+        "Não consegui ajustar {0}: {1}" to "No pude ajustar {0}: {1}",
+        "Erro ao abrir o campo de valor: {0}" to "Error al abrir el campo de valor: {0}",
+        "Não consegui abrir o campo de valor: {0}" to "No pude abrir el campo de valor: {0}",
+        "Ajuste ao vivo não enviado: {0}" to "Ajuste en vivo no enviado: {0}",
         "Pedido de {0} entrou na fila do pedal, posição {1}." to "La solicitud de {0} entró en la cola del pedal, posición {1}.",
         "leitura do preset atual" to "lectura del preset actual",
         "leitura dos 36 presets" to "lectura de los 36 presets",

@@ -85,7 +85,9 @@ object I18n {
                 )
             }
 
-    fun tr(source: String): String {
+    fun tr(source: String): String = trDepth(source, 0)
+
+    private fun trDepth(source: String, depth: Int): String {
         if (lang == Lang.PT || source.isEmpty()) return source
         cache[source]?.let { return it }
         val map = if (lang == Lang.EN) I18nData.EN else I18nData.ES
@@ -96,14 +98,14 @@ object I18n {
                 val match = pattern.regex.matchEntire(source) ?: continue
                 var out = pattern.target
                 match.groupValues.drop(1).forEachIndexed { pos, captured ->
-                    out = out.replace("{${pattern.indices[pos]}}", tr(captured))
+                    out = out.replace("{${pattern.indices[pos]}}", if (depth < 4) trDepth(captured, depth + 1) else captured)
                 }
                 result = out
                 break
             }
         }
         val final = result ?: source
-        if (cache.size < 4000) cache[source] = final
+        if (depth == 0 && cache.size < 4000) cache[source] = final
         return final
     }
 }
