@@ -1,7 +1,17 @@
 # TankFree
 
-Editor em português para o pedal M-VAVE Tank-G v2, para usar no
-celular. Interface Android em Kotlin e núcleo em Rust.
+Editor para o pedal M-VAVE Tank-G v2, para usar no celular,
+em português, inglês e espanhol. Interface Android em Kotlin e
+núcleo em Rust.
+
+Os três idiomas cobrem toda a interface, diálogos, avisos e o
+diagnóstico. Por padrão o app segue o idioma do sistema, e em
+Ajustes, seção Idioma, dá para fixar Sistema, Português,
+English ou Español. A escolha fica guardada neste aparelho e
+vale na hora, sem perder a conexão com o pedal. Datas e
+números acompanham o idioma. Nomes de amp e cab, Tank-G e
+Ko-fi ficam como são. As chaves dos três idiomas são conferidas
+por `scripts/check-i18n.py` antes de subir código.
 
 A identidade é preto profundo com vermelho de pedal de
 distorção, no celular e no tablet, em dois modos escuros com
@@ -103,7 +113,7 @@ APK sem Gradle, padrão usado neste ambiente:
 
 ```sh
 ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-  ./scripts/build-apk-manual.sh 1.0.3 9
+  ./scripts/build-apk-manual.sh 1.0.4 10
 ```
 
 A chave de assinatura fica fora do repositório, em `.tools/` no

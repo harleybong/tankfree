@@ -832,7 +832,7 @@ class BleClient(
                 log(
                     "Leitura dos presets levou " +
                         String.format(
-                            java.util.Locale("pt", "BR"),
+                            I18n.locale(),
                             "%.1f",
                             elapsedMs / 1000.0,
                         ) + " s.",

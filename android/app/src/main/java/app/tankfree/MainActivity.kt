@@ -85,6 +85,11 @@ class MainActivity : Activity() {
     // brilho radial e cartões levantados, e preto OLED, com
     // fundo preto puro e tudo só no contorno.
     private var oled = false
+
+    // Idioma da interface: sistema, pt, en ou es, guardado
+    // neste aparelho e aplicado na hora com um redesenho, sem
+    // perder estado nem cair a conexão com o pedal.
+    private var languageChoice = "sistema"
     private val paper = Color.parseColor("#FFF5F5")
     private val red = Color.parseColor("#E63946")
     private val redSoft = Color.parseColor("#FF8A94")
@@ -187,6 +192,11 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("tankfree", MODE_PRIVATE)
         oled = prefs.getString("modo_escuro", "normal") == "oled"
+        languageChoice = prefs.getString("idioma", "sistema") ?: "sistema"
+        I18n.resolve(
+            languageChoice,
+            resources.configuration.locales[0].language,
+        )
         autoReconnect = prefs.getBoolean("reconectar_automatico", true)
         lastPedalName = prefs.getString("ultimo_pedal_nome", "") ?: ""
         lastPedalAddress = prefs.getString("ultimo_pedal_endereco", "") ?: ""
@@ -280,8 +290,8 @@ class MainActivity : Activity() {
             if (!ApkInstaller.installApk(this, file)) {
                 Toast.makeText(
                     this,
-                    "APK baixado, mas o instalador não abriu. " +
-                        "Toque em Procurar atualização para tentar de novo.",
+                    I18n.tr("APK baixado, mas o instalador não abriu. " +
+                        "Toque em Procurar atualização para tentar de novo."),
                     Toast.LENGTH_LONG,
                 ).show()
             }
@@ -298,6 +308,9 @@ class MainActivity : Activity() {
         super.onConfigurationChanged(newConfig)
         // Girar o tablet ou redimensionar a janela troca entre a
         // interface de celular e a de tablet sem perder o estado.
+        // Trocar o idioma do sistema também cai aqui, sem
+        // recriar a tela nem derrubar a conexão.
+        I18n.resolve(languageChoice, newConfig.locales[0].language)
         render()
     }
 
@@ -418,9 +431,9 @@ class MainActivity : Activity() {
     }
 
     private fun lastReadWhen(): String {
-        if (lastReadAt <= 0L) return "em leitura anterior"
-        val fmt = SimpleDateFormat("dd/MM/yyyy 'às' HH:mm", Locale("pt", "BR"))
-        return "em " + fmt.format(Date(lastReadAt))
+        if (lastReadAt <= 0L) return ""
+        val fmt = SimpleDateFormat(I18n.dateTimePattern(), I18n.locale())
+        return fmt.format(Date(lastReadAt))
     }
 
     private fun saveLastPedal(name: String, address: String) {
@@ -540,7 +553,7 @@ class MainActivity : Activity() {
         bold: Boolean = false,
         spacing: Float = 0f,
     ): TextView = TextView(this).apply {
-        text = s
+        text = I18n.tr(s)
         textSize = size
         setTextColor(color)
         if (bold) typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -855,7 +868,7 @@ class MainActivity : Activity() {
                 .apply {
                     background = rounded(red, 999)
                     setPadding(dp(12), dp(7), dp(12), dp(7))
-                    contentDescription = "Sair da demonstração"
+                    contentDescription = I18n.tr("Sair da demonstração")
                     setOnClickListener { closeDemo() }
                 }
             row.addView(
@@ -966,7 +979,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 background = if (active) rounded(red, 999) else null
                 setPadding(dp(4), dp(6), dp(4), dp(6))
-                contentDescription = name
+                contentDescription = I18n.tr(name)
                 isSelected = active
                 setOnClickListener { goTab(name) }
             }
@@ -1017,7 +1030,12 @@ class MainActivity : Activity() {
             setPadding(dp(18), dp(18), dp(18), dp(18))
         }
         val kicker = if (source == Source.MEMORIA) {
-            "ÚLTIMO PRESET LIDO · " + lastReadWhen().uppercase(Locale("pt", "BR"))
+            if (lastReadAt <= 0L) {
+                "ÚLTIMO PRESET LIDO · em leitura anterior"
+            } else {
+                "ÚLTIMO PRESET LIDO · em " +
+                    lastReadWhen().uppercase(I18n.locale())
+            }
         } else {
             "PRESET %s".format(slotLabel(slotIndex))
         }
@@ -1180,7 +1198,7 @@ class MainActivity : Activity() {
             setPadding(dp(6), dp(2), dp(6), dp(4))
             gravity = Gravity.CENTER
             isClickable = true
-            contentDescription = "Digitar valor de ${block.title}"
+            contentDescription = I18n.tr("Digitar valor de ${block.title}")
             setOnClickListener {
                 if (source != Source.MEMORIA && source != Source.DESCONECTADO) {
                     // Amp se digita de 1 a 9, como aparece na tela.
@@ -1230,7 +1248,7 @@ class MainActivity : Activity() {
                         // o gesto e devolvia o toque para a rolagem.
                         knob.fraction = if (block.max == 0) 0f else next / block.max.toFloat()
                         knob.invalidate()
-                        labelView.text = blocks().first { it.title == block.title }.label
+                        labelView.text = I18n.tr(blocks().first { it.title == block.title }.label)
                     }
                     true
                 }
@@ -1269,7 +1287,7 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_NUMBER
             setText(current.toString())
             setSelection(text.length)
-            hint = "$min a $max"
+            hint = I18n.tr("$min a $max")
             setTextColor(paper)
             setHintTextColor(muted)
         }
@@ -1280,14 +1298,14 @@ class MainActivity : Activity() {
             addView(input)
         }
         AlertDialog.Builder(this)
-            .setTitle(title)
+            .setTitle(I18n.tr(title))
             .setView(box)
-            .setPositiveButton("Aplicar") { _, _ ->
+            .setPositiveButton(I18n.tr("Aplicar")) { _, _ ->
                 val typed = input.text.toString().trim().toIntOrNull()
                 if (typed == null) {
                     Toast.makeText(
                         this,
-                        "Digite um número de $min a $max. Nada mudou.",
+                        I18n.tr("Digite um número de $min a $max. Nada mudou."),
                         Toast.LENGTH_LONG,
                     ).show()
                     return@setPositiveButton
@@ -1296,7 +1314,7 @@ class MainActivity : Activity() {
                 if (limited != typed) {
                     Toast.makeText(
                         this,
-                        "Valor limitado para $limited, faixa de $min a $max.",
+                        I18n.tr("Valor limitado para $limited, faixa de $min a $max."),
                         Toast.LENGTH_LONG,
                     ).show()
                 }
@@ -1305,7 +1323,7 @@ class MainActivity : Activity() {
                 sendLive(switchIndex = null)
                 render()
             }
-            .setNegativeButton("Cancelar", null)
+            .setNegativeButton(I18n.tr("Cancelar"), null)
             .show()
         input.requestFocus()
     }
@@ -1328,8 +1346,8 @@ class MainActivity : Activity() {
             result.onFailure { e ->
                 Toast.makeText(
                     this,
-                    "Não consegui enviar o ajuste ao pedal: ${e.message}. " +
-                        "A alteração continua na tela, sem gravar.",
+                    I18n.tr("Não consegui enviar o ajuste ao pedal: ${e.message}. " +
+                        "A alteração continua na tela, sem gravar."),
                     Toast.LENGTH_LONG,
                 ).show()
             }
@@ -1345,13 +1363,13 @@ class MainActivity : Activity() {
                 result.onFailure { e ->
                     Toast.makeText(
                         this,
-                        "Desfiz na tela, mas o pedal não confirmou: ${e.message}",
+                        I18n.tr("Desfiz na tela, mas o pedal não confirmou: ${e.message}"),
                         Toast.LENGTH_LONG,
                     ).show()
                 }
             }
         }
-        Toast.makeText(this, "Alterações desfeitas.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, I18n.tr("Alterações desfeitas."), Toast.LENGTH_SHORT).show()
     }
 
     private fun dirtyRow(): View? {
@@ -1463,7 +1481,7 @@ class MainActivity : Activity() {
             source = Source.BIBLIOTECA
             Toast.makeText(
                 this,
-                "Cópia guardada na biblioteca. Edite à vontade, o pedal não é tocado.",
+                I18n.tr("Cópia guardada na biblioteca. Edite à vontade, o pedal não é tocado."),
                 Toast.LENGTH_LONG,
             ).show()
             render()
@@ -1581,7 +1599,7 @@ class MainActivity : Activity() {
             }
         }
         val save = Button(this).apply {
-            text = if (writingPedal) "Gravando..." else "Salvar no pedal"
+            text = I18n.tr(if (writingPedal) "Gravando..." else "Salvar no pedal")
             isEnabled = !writingPedal
             isAllCaps = false
             textSize = if (wide()) 17f else 15f
@@ -1592,7 +1610,7 @@ class MainActivity : Activity() {
             setOnClickListener { saveFlow() }
         }
         val importBtn = Button(this).apply {
-            text = "Importar"
+            text = I18n.tr("Importar")
             isAllCaps = false
             textSize = if (wide()) 17f else 15f
             setTextColor(paper)
@@ -1651,7 +1669,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.END
                 isClickable = true
                 setPadding(dp(6), dp(6), dp(2), dp(6))
-                contentDescription = "Digitar valor de $label"
+                contentDescription = I18n.tr("Digitar valor de $label")
                 setOnClickListener {
                     if (source != Source.MEMORIA && source != Source.DESCONECTADO) {
                         editValue(label, byteIndex, 0, 127) { it }
@@ -1671,7 +1689,7 @@ class MainActivity : Activity() {
                 ) {
                     if (!fromUser) return
                     presetBytes[byteIndex] = progress
-                    value.text = valueLabel(progress)
+                    value.text = I18n.tr(valueLabel(progress))
                 }
 
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {
@@ -1699,14 +1717,14 @@ class MainActivity : Activity() {
     private fun chooseAmpCab() {
         val amps = ampNames.mapIndexed { i, nome -> "Amp ${i + 1}: $nome" }
         AlertDialog.Builder(this)
-            .setTitle("Modelo do amp")
-            .setItems(amps.toTypedArray()) { _, which ->
+            .setTitle(I18n.tr("Modelo do amp"))
+            .setItems((amps.toTypedArray()).map { I18n.tr(it) }.toTypedArray()) { _, which ->
                 presetBytes[5] = which
                 presetBytes[0] = 1
                 sendLive(switchIndex = null)
                 render()
             }
-            .setNegativeButton("Cancelar", null)
+            .setNegativeButton(I18n.tr("Cancelar"), null)
             .show()
     }
 
@@ -1715,13 +1733,13 @@ class MainActivity : Activity() {
             if (i == 0) "Cab desligado" else "Cab $i: $nome"
         }
         AlertDialog.Builder(this)
-            .setTitle("Cab IR")
-            .setItems(cabs.toTypedArray()) { _, which ->
+            .setTitle(I18n.tr("Cab IR"))
+            .setItems((cabs.toTypedArray()).map { I18n.tr(it) }.toTypedArray()) { _, which ->
                 presetBytes[17] = which
                 sendLive(switchIndex = null)
                 render()
             }
-            .setNegativeButton("Cancelar", null)
+            .setNegativeButton(I18n.tr("Cancelar"), null)
             .show()
     }
 
@@ -1762,7 +1780,7 @@ class MainActivity : Activity() {
                         if (selected) red else altStroke,
                     )
                     setPadding(0, dp(6), 0, dp(6))
-                    contentDescription = "LED $nome"
+                    contentDescription = I18n.tr("LED $nome")
                     setOnClickListener {
                         presetBytes[18] = rgb[0]
                         presetBytes[19] = rgb[1]
@@ -1772,7 +1790,7 @@ class MainActivity : Activity() {
                                 result.onFailure { e ->
                                     Toast.makeText(
                                         this@MainActivity,
-                                        "Não consegui mudar o LED: ${e.message}",
+                                        I18n.tr("Não consegui mudar o LED: ${e.message}"),
                                         Toast.LENGTH_LONG,
                                     ).show()
                                 }
@@ -1821,16 +1839,16 @@ class MainActivity : Activity() {
         if (!ble.ready || writingPedal || readingPedal) return
         if (!bypassOn && dirty()) {
             AlertDialog.Builder(this)
-                .setTitle("Ligar o bypass?")
+                .setTitle(I18n.tr("Ligar o bypass?"))
                 .setMessage(
-                    "O preset tem alterações ainda não gravadas. " +
+                    I18n.tr("O preset tem alterações ainda não gravadas. " +
                         "Ligar o bypass descarta essas alterações " +
-                        "no pedal. Salve antes se quiser manter.",
+                        "no pedal. Salve antes se quiser manter."),
                 )
-                .setPositiveButton("Descartar e ligar") { _, _ ->
+                .setPositiveButton(I18n.tr("Descartar e ligar")) { _, _ ->
                     doToggleBypass(true)
                 }
-                .setNegativeButton("Voltar", null)
+                .setNegativeButton(I18n.tr("Voltar"), null)
                 .show()
             return
         }
@@ -1854,23 +1872,23 @@ class MainActivity : Activity() {
                 }
                 Toast.makeText(
                     this,
-                    if (on) {
+                    I18n.tr(if (on) {
                         "Bypass ligado. Som limpo, sem efeitos."
                     } else {
                         "Bypass desligado, preset ${slotLabel(slotIndex)} de volta."
-                    },
+                    }),
                     Toast.LENGTH_SHORT,
                 ).show()
                 render()
             }.onFailure { e ->
                 bleState = "Pedal conectado"
                 AlertDialog.Builder(this)
-                    .setTitle("O bypass não fechou")
+                    .setTitle(I18n.tr("O bypass não fechou"))
                     .setMessage(
-                        "${e.message}\n\nO diagnóstico em Ajustes " +
-                            "mostra até onde foi.",
+                        I18n.tr("${e.message}\n\nO diagnóstico em Ajustes " +
+                            "mostra até onde foi."),
                     )
-                    .setPositiveButton("Entendi", null)
+                    .setPositiveButton(I18n.tr("Entendi"), null)
                     .show()
                 render()
             }
@@ -1888,19 +1906,19 @@ class MainActivity : Activity() {
                 loopbackOn = now
                 Toast.makeText(
                     this,
-                    if (now) {
+                    I18n.tr(if (now) {
                         "Loopback ligado: o áudio do celular ou do " +
                             "computador entra na gravação."
                     } else {
                         "Loopback desligado: a gravação leva só a guitarra."
-                    },
+                    }),
                     Toast.LENGTH_LONG,
                 ).show()
                 render()
             }.onFailure { e ->
                 Toast.makeText(
                     this,
-                    "Não consegui mudar o loopback: ${e.message}",
+                    I18n.tr("Não consegui mudar o loopback: ${e.message}"),
                     Toast.LENGTH_LONG,
                 ).show()
                 render()
@@ -2159,7 +2177,7 @@ class MainActivity : Activity() {
         if (!ble.ready || identity.isBlank()) {
             Toast.makeText(
                 this,
-                "Reconecte no pedal para trocar de preset nele.",
+                I18n.tr("Reconecte no pedal para trocar de preset nele."),
                 Toast.LENGTH_LONG,
             ).show()
             connectFlow()
@@ -2171,17 +2189,17 @@ class MainActivity : Activity() {
         }
         if (dirty()) {
             AlertDialog.Builder(this)
-                .setTitle("Descartar alterações?")
+                .setTitle(I18n.tr("Descartar alterações?"))
                 .setMessage(
-                    "O preset ${slotLabel(slotIndex)} tem alterações " +
+                    I18n.tr("O preset ${slotLabel(slotIndex)} tem alterações " +
                         "ainda não gravadas. Trocar para " +
                         "${slotLabel(i)} descarta essas alterações " +
-                        "no pedal e na tela.",
+                        "no pedal e na tela."),
                 )
-                .setPositiveButton("Descartar e trocar") { _, _ ->
+                .setPositiveButton(I18n.tr("Descartar e trocar")) { _, _ ->
                     doSelectSlot(i, goPedal)
                 }
-                .setNegativeButton("Voltar", null)
+                .setNegativeButton(I18n.tr("Voltar"), null)
                 .show()
             return
         }
@@ -2206,19 +2224,19 @@ class MainActivity : Activity() {
                 saveLastRead()
                 Toast.makeText(
                     this,
-                    "Preset ${slotLabel(i)} carregado no pedal.",
+                    I18n.tr("Preset ${slotLabel(i)} carregado no pedal."),
                     Toast.LENGTH_SHORT,
                 ).show()
                 if (goPedal) goTab("Pedal") else render()
             }.onFailure { e ->
                 bleState = "Pedal conectado"
                 AlertDialog.Builder(this)
-                    .setTitle("Não consegui trocar de preset")
+                    .setTitle(I18n.tr("Não consegui trocar de preset"))
                     .setMessage(
-                        "${e.message}\n\nNada foi gravado. O diagnóstico " +
-                            "em Ajustes mostra até onde foi.",
+                        I18n.tr("${e.message}\n\nNada foi gravado. O diagnóstico " +
+                            "em Ajustes mostra até onde foi."),
                     )
-                    .setPositiveButton("Entendi", null)
+                    .setPositiveButton(I18n.tr("Entendi"), null)
                     .show()
                 render()
             }
@@ -2236,8 +2254,8 @@ class MainActivity : Activity() {
         if (!ble.ready || identity.isBlank()) {
             Toast.makeText(
                 this,
-                "Conecte no pedal antes de gravar. O botão Reconectar " +
-                    "fica na tela Pedal e a leitura acontece sozinha.",
+                I18n.tr("Conecte no pedal antes de gravar. O botão Reconectar " +
+                    "fica na tela Pedal e a leitura acontece sozinha."),
                 Toast.LENGTH_LONG,
             ).show()
             return false
@@ -2245,9 +2263,9 @@ class MainActivity : Activity() {
         if (fullBank() == null) {
             Toast.makeText(
                 this,
-                "Antes de gravar o TankFree precisa dos 36 presets " +
+                I18n.tr("Antes de gravar o TankFree precisa dos 36 presets " +
                     "lidos para o backup. Reconecte ou releia no " +
-                    "diagnóstico de Ajustes.",
+                    "diagnóstico de Ajustes."),
                 Toast.LENGTH_LONG,
             ).show()
             return false
@@ -2286,8 +2304,8 @@ class MainActivity : Activity() {
         val bankHex = assembled.getString("bank_hex")
         val now = System.currentTimeMillis()
         val whenText = SimpleDateFormat(
-            "dd/MM/yyyy 'às' HH:mm:ss",
-            Locale("pt", "BR"),
+            I18n.dateTimePattern(withSeconds = true),
+            I18n.locale(),
         ).format(Date(now))
         val item = JSONObject()
             .put("nome", "Backup $whenText, $reason")
@@ -2317,9 +2335,9 @@ class MainActivity : Activity() {
     private fun chooseSlotDialog(title: String, action: (Int) -> Unit) {
         val labels = Array(36) { slotLabel(it) }
         AlertDialog.Builder(this)
-            .setTitle(title)
-            .setItems(labels) { _, which -> action(which) }
-            .setNegativeButton("Cancelar", null)
+            .setTitle(I18n.tr(title))
+            .setItems((labels).map { I18n.tr(it) }.toTypedArray()) { _, which -> action(which) }
+            .setNegativeButton(I18n.tr("Cancelar"), null)
             .show()
     }
 
@@ -2328,13 +2346,13 @@ class MainActivity : Activity() {
         when (source) {
             Source.DEMO -> {
                 AlertDialog.Builder(this)
-                    .setTitle("Demonstração não grava")
+                    .setTitle(I18n.tr("Demonstração não grava"))
                     .setMessage(
-                        "Este preset é só demonstração e não veio do " +
+                        I18n.tr("Este preset é só demonstração e não veio do " +
                             "seu pedal. Conecte no Tank-G v2 para editar " +
-                            "e gravar de verdade.",
+                            "e gravar de verdade."),
                     )
-                    .setPositiveButton("Entendi", null)
+                    .setPositiveButton(I18n.tr("Entendi"), null)
                     .show()
                 return
             }
@@ -2348,9 +2366,9 @@ class MainActivity : Activity() {
         val bytes = presetBytes.copyOf()
         val nome = presetName
         AlertDialog.Builder(this)
-            .setTitle("Salvar no pedal")
+            .setTitle(I18n.tr("Salvar no pedal"))
             .setMessage(
-                if (dirty()) {
+                I18n.tr(if (dirty()) {
                     "Gravar as alterações no preset ${slotLabel(slotIndex)} " +
                         "ou escolher outro slot? Antes de gravar, o " +
                         "TankFree guarda um backup dos 36 presets na " +
@@ -2363,31 +2381,31 @@ class MainActivity : Activity() {
                         "gravar, o TankFree guarda um backup dos 36 " +
                         "presets na biblioteca e depois confere lendo " +
                         "de volta, byte a byte."
-                },
+                }),
             )
-            .setPositiveButton("Salvar em ${slotLabel(slotIndex)}") { _, _ ->
+            .setPositiveButton(I18n.tr("Salvar em ${slotLabel(slotIndex)}")) { _, _ ->
                 confirmSave(slotIndex, bytes, nome)
             }
-            .setNeutralButton("Escolher outro slot") { _, _ ->
+            .setNeutralButton(I18n.tr("Escolher outro slot")) { _, _ ->
                 chooseSlotDialog("Gravar em qual preset?") { slot ->
                     confirmSave(slot, bytes, nome)
                 }
             }
-            .setNegativeButton("Cancelar", null)
+            .setNegativeButton(I18n.tr("Cancelar"), null)
             .show()
     }
 
     private fun confirmSave(slot: Int, bytes: IntArray, nome: String) {
         AlertDialog.Builder(this)
-            .setTitle("Gravar em ${slotLabel(slot)}?")
+            .setTitle(I18n.tr("Gravar em ${slotLabel(slot)}?"))
             .setMessage(
-                "Isso substitui o preset ${slotLabel(slot)} do pedal " +
+                I18n.tr("Isso substitui o preset ${slotLabel(slot)} do pedal " +
                     "por \"$nome\". Um backup dos 36 presets de agora " +
                     "fica guardado na biblioteca antes, com data, " +
-                    "para restaurar quando quiser.",
+                    "para restaurar quando quiser."),
             )
-            .setPositiveButton("Gravar") { _, _ -> doSave(slot, bytes) }
-            .setNegativeButton("Cancelar", null)
+            .setPositiveButton(I18n.tr("Gravar")) { _, _ -> doSave(slot, bytes) }
+            .setNegativeButton(I18n.tr("Cancelar"), null)
             .show()
     }
 
@@ -2395,12 +2413,12 @@ class MainActivity : Activity() {
         if (!canWriteNow()) return
         if (!createBackup("antes de gravar em ${slotLabel(slot)}")) {
             AlertDialog.Builder(this)
-                .setTitle("Backup não guardado")
+                .setTitle(I18n.tr("Backup não guardado"))
                 .setMessage(
-                    "Não consegui guardar o backup dos 36 presets " +
-                        "neste aparelho, então nada foi gravado no pedal.",
+                    I18n.tr("Não consegui guardar o backup dos 36 presets " +
+                        "neste aparelho, então nada foi gravado no pedal."),
                 )
-                .setPositiveButton("Entendi", null)
+                .setPositiveButton(I18n.tr("Entendi"), null)
                 .show()
             return
         }
@@ -2425,26 +2443,26 @@ class MainActivity : Activity() {
                 markWrite()
                 saveLastRead()
                 AlertDialog.Builder(this)
-                    .setTitle("Gravado em ${slotLabel(slot)}")
+                    .setTitle(I18n.tr("Gravado em ${slotLabel(slot)}"))
                     .setMessage(
-                        "O pedal confirmou, a leitura de volta bateu " +
+                        I18n.tr("O pedal confirmou, a leitura de volta bateu " +
                             "byte a byte e o preset ${slotLabel(slot)} " +
                             "está carregado. O backup de antes da " +
-                            "gravação ficou na biblioteca.",
+                            "gravação ficou na biblioteca."),
                     )
-                    .setPositiveButton("Beleza", null)
+                    .setPositiveButton(I18n.tr("Beleza"), null)
                     .show()
                 render()
             }.onFailure { e ->
                 bleState = "Pedal conectado"
                 AlertDialog.Builder(this)
-                    .setTitle("A gravação não fechou")
+                    .setTitle(I18n.tr("A gravação não fechou"))
                     .setMessage(
-                        "${e.message}\n\nO backup dos 36 de antes da " +
+                        I18n.tr("${e.message}\n\nO backup dos 36 de antes da " +
                             "tentativa continua guardado na biblioteca. " +
-                            "O diagnóstico em Ajustes mostra até onde foi.",
+                            "O diagnóstico em Ajustes mostra até onde foi."),
                     )
-                    .setPositiveButton("Entendi", null)
+                    .setPositiveButton(I18n.tr("Entendi"), null)
                     .show()
                 render()
             }
@@ -2466,18 +2484,18 @@ class MainActivity : Activity() {
     private fun restoreBankFlow(nome: String, presets: List<IntArray>) {
         if (!canWriteNow()) return
         AlertDialog.Builder(this)
-            .setTitle("Restaurar os 36 presets?")
+            .setTitle(I18n.tr("Restaurar os 36 presets?"))
             .setMessage(
-                "\"$nome\" substitui todos os 36 presets do pedal, " +
+                I18n.tr("\"$nome\" substitui todos os 36 presets do pedal, " +
                     "um por vez, com leitura de volta de cada um. " +
                     "Antes, o estado atual também vira um backup " +
-                    "na biblioteca, com data.",
+                    "na biblioteca, com data."),
             )
-            .setPositiveButton("Restaurar") { _, _ ->
+            .setPositiveButton(I18n.tr("Restaurar")) { _, _ ->
                 if (!createBackup("antes de restaurar os 36")) {
                     Toast.makeText(
                         this,
-                        "Não consegui guardar o backup atual. Nada foi gravado.",
+                        I18n.tr("Não consegui guardar o backup atual. Nada foi gravado."),
                         Toast.LENGTH_LONG,
                     ).show()
                     return@setPositiveButton
@@ -2503,31 +2521,31 @@ class MainActivity : Activity() {
                         markWrite()
                         saveLastRead()
                         AlertDialog.Builder(this)
-                            .setTitle("36 presets restaurados")
+                            .setTitle(I18n.tr("36 presets restaurados"))
                             .setMessage(
-                                "Cada preset foi gravado e lido de " +
+                                I18n.tr("Cada preset foi gravado e lido de " +
                                     "volta, e a conferência final dos " +
-                                    "36 bateu byte a byte.",
+                                    "36 bateu byte a byte."),
                             )
-                            .setPositiveButton("Beleza", null)
+                            .setPositiveButton(I18n.tr("Beleza"), null)
                             .show()
                         goTab("Pedal")
                     }.onFailure { e ->
                         bleState = "Pedal conectado"
                         AlertDialog.Builder(this)
-                            .setTitle("A restauração não fechou")
+                            .setTitle(I18n.tr("A restauração não fechou"))
                             .setMessage(
-                                "${e.message}\n\nO backup do estado de " +
+                                I18n.tr("${e.message}\n\nO backup do estado de " +
                                     "antes da tentativa continua na " +
-                                    "biblioteca para restaurar.",
+                                    "biblioteca para restaurar."),
                             )
-                            .setPositiveButton("Entendi", null)
+                            .setPositiveButton(I18n.tr("Entendi"), null)
                             .show()
                         render()
                     }
                 }
             }
-            .setNegativeButton("Cancelar", null)
+            .setNegativeButton(I18n.tr("Cancelar"), null)
             .show()
     }
 
@@ -2603,8 +2621,8 @@ class MainActivity : Activity() {
                     if (missing) {
                         Toast.makeText(
                             this@MainActivity,
-                            "Este preset não respondeu na leitura. " +
-                                "Reconecte na aba Pedal para ler de novo.",
+                            I18n.tr("Este preset não respondeu na leitura. " +
+                                "Reconecte na aba Pedal para ler de novo."),
                             Toast.LENGTH_LONG,
                         ).show()
                     } else if (bankPresets != null || demo) {
@@ -2652,16 +2670,16 @@ class MainActivity : Activity() {
         val nome = localNames[i]
         AlertDialog.Builder(this)
             .setTitle(
-                "Preset ${slotLabel(i)}" +
-                    if (nome != null) ": $nome" else "",
+                I18n.tr("Preset ${slotLabel(i)}" +
+                    if (nome != null) ": $nome" else ""),
             )
             .setItems(
-                arrayOf(
+                (arrayOf(
                     "Trocar de lugar com outro preset",
                     "Copiar para outro preset",
                     "Renomear neste aparelho",
                     "Exportar este preset (.tkg)",
-                ),
+                )).map { I18n.tr(it) }.toTypedArray(),
             ) { _, which ->
                 when (which) {
                     0 -> chooseSlotDialog(
@@ -2680,7 +2698,7 @@ class MainActivity : Activity() {
                         if (bytes == null) {
                             Toast.makeText(
                                 this,
-                                "Leia os 36 presets antes de exportar.",
+                                I18n.tr("Leia os 36 presets antes de exportar."),
                                 Toast.LENGTH_LONG,
                             ).show()
                         } else {
@@ -2693,23 +2711,23 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            .setNegativeButton("Cancelar", null)
+            .setNegativeButton(I18n.tr("Cancelar"), null)
             .show()
     }
 
     private fun renameLocal(i: Int) {
         val input = EditText(this).apply {
             setText(localNames[i] ?: "")
-            hint = "Nome só neste aparelho"
+            hint = I18n.tr("Nome só neste aparelho")
         }
         AlertDialog.Builder(this)
-            .setTitle("Renomear o preset ${slotLabel(i)}")
+            .setTitle(I18n.tr("Renomear o preset ${slotLabel(i)}"))
             .setMessage(
-                "O nome fica guardado só neste aparelho, o pedal " +
-                    "não guarda nome. Deixe vazio para apagar.",
+                I18n.tr("O nome fica guardado só neste aparelho, o pedal " +
+                    "não guarda nome. Deixe vazio para apagar."),
             )
             .setView(input)
-            .setPositiveButton("Guardar") { _, _ ->
+            .setPositiveButton(I18n.tr("Guardar")) { _, _ ->
                 val nome = input.text.toString().trim()
                 if (nome.isBlank()) {
                     localNames.remove(i)
@@ -2722,7 +2740,7 @@ class MainActivity : Activity() {
                 }
                 render()
             }
-            .setNegativeButton("Cancelar", null)
+            .setNegativeButton(I18n.tr("Cancelar"), null)
             .show()
     }
 
@@ -2741,9 +2759,9 @@ class MainActivity : Activity() {
             "Copiar ${slotLabel(from)} para ${slotLabel(to)}?"
         }
         AlertDialog.Builder(this)
-            .setTitle(title)
+            .setTitle(I18n.tr(title))
             .setMessage(
-                if (swap) {
+                I18n.tr(if (swap) {
                     "Os dois presets trocam de lugar no pedal. " +
                         "Antes, um backup dos 36 de agora fica " +
                         "guardado na biblioteca, com data."
@@ -2752,9 +2770,9 @@ class MainActivity : Activity() {
                         "pelo ${slotLabel(from)}. Antes, um backup " +
                         "dos 36 de agora fica guardado na " +
                         "biblioteca, com data."
-                },
+                }),
             )
-            .setPositiveButton(if (swap) "Trocar" else "Copiar") { _, _ ->
+            .setPositiveButton(I18n.tr(if (swap) "Trocar" else "Copiar")) { _, _ ->
                 if (!createBackup(
                         if (swap) {
                             "antes de trocar ${slotLabel(from)} " +
@@ -2767,8 +2785,8 @@ class MainActivity : Activity() {
                 ) {
                     Toast.makeText(
                         this,
-                        "Não consegui guardar o backup atual. " +
-                            "Nada foi gravado.",
+                        I18n.tr("Não consegui guardar o backup atual. " +
+                            "Nada foi gravado."),
                         Toast.LENGTH_LONG,
                     ).show()
                     return@setPositiveButton
@@ -2822,31 +2840,31 @@ class MainActivity : Activity() {
                         saveLastRead()
                         Toast.makeText(
                             this,
-                            if (swap) {
+                            I18n.tr(if (swap) {
                                 "Presets ${slotLabel(from)} e " +
                                     "${slotLabel(to)} trocaram de lugar."
                             } else {
                                 "Preset ${slotLabel(from)} copiado " +
                                     "para ${slotLabel(to)}."
-                            },
+                            }),
                             Toast.LENGTH_LONG,
                         ).show()
                         render()
                     }.onFailure { e ->
                         bleState = "Pedal conectado"
                         AlertDialog.Builder(this)
-                            .setTitle("Não consegui gravar")
+                            .setTitle(I18n.tr("Não consegui gravar"))
                             .setMessage(
-                                "${e.message}\n\nO backup dos 36 de " +
-                                    "antes continua na biblioteca.",
+                                I18n.tr("${e.message}\n\nO backup dos 36 de " +
+                                    "antes continua na biblioteca."),
                             )
-                            .setPositiveButton("Entendi", null)
+                            .setPositiveButton(I18n.tr("Entendi"), null)
                             .show()
                         render()
                     }
                 }
             }
-            .setNegativeButton("Cancelar", null)
+            .setNegativeButton(I18n.tr("Cancelar"), null)
             .show()
     }
 
@@ -2911,12 +2929,12 @@ class MainActivity : Activity() {
                 val nome = item.optString("nome", "Preset")
                 val bytes = jsonBytes(item.getJSONArray("bytes"))
                 AlertDialog.Builder(this)
-                    .setTitle("Exportar \"$nome\"")
+                    .setTitle(I18n.tr("Exportar \"$nome\""))
                     .setItems(
-                        arrayOf(
+                        (arrayOf(
                             "Arquivo .tkg, um preset, formato do app original",
                             "Arquivo JSON do TankFree, com o nome junto",
-                        ),
+                        )).map { I18n.tr(it) }.toTypedArray(),
                     ) { _, which ->
                         if (which == 0) {
                             exportTkg(nome, bytes)
@@ -2924,7 +2942,7 @@ class MainActivity : Activity() {
                             exportPreset(nome, bytes)
                         }
                     }
-                    .setNegativeButton("Cancelar", null)
+                    .setNegativeButton(I18n.tr("Cancelar"), null)
                     .show()
             })
             val lp = GridLayout.LayoutParams().apply {
@@ -2970,7 +2988,7 @@ class MainActivity : Activity() {
                     if (presets == null) {
                         Toast.makeText(
                             this,
-                            "Este backup não passou na conferência do núcleo.",
+                            I18n.tr("Este backup não passou na conferência do núcleo."),
                             Toast.LENGTH_LONG,
                         ).show()
                     } else {
@@ -3001,26 +3019,26 @@ class MainActivity : Activity() {
             if (source == Source.DESCONECTADO) {
                 Toast.makeText(
                     this,
-                    "Nenhum preset na tela ainda. Conecte no pedal, abra um da biblioteca ou veja a demonstração em Ajustes.",
+                    I18n.tr("Nenhum preset na tela ainda. Conecte no pedal, abra um da biblioteca ou veja a demonstração em Ajustes."),
                     Toast.LENGTH_LONG,
                 ).show()
                 return@bigButton
             }
             val input = EditText(this).apply { setText(presetName) }
             AlertDialog.Builder(this)
-                .setTitle("Nome do preset")
+                .setTitle(I18n.tr("Nome do preset"))
                 .setView(input)
-                .setPositiveButton("Guardar") { _, _ ->
+                .setPositiveButton(I18n.tr("Guardar")) { _, _ ->
                     val nome = input.text.toString().trim().ifBlank { "Preset" }
                     val itemsNow = libraryItems()
                     itemsNow.put(
                         JSONObject().put("nome", nome).put("bytes", bytesJson(presetBytes)),
                     )
                     saveLibrary(itemsNow)
-                    Toast.makeText(this, "Preset guardado na biblioteca.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, I18n.tr("Preset guardado na biblioteca."), Toast.LENGTH_SHORT).show()
                     render()
                 }
-                .setNegativeButton("Cancelar", null)
+                .setNegativeButton(I18n.tr("Cancelar"), null)
                 .show()
             },
             LinearLayout.LayoutParams(
@@ -3044,7 +3062,7 @@ class MainActivity : Activity() {
 
     private fun smallButton(label: String, action: () -> Unit): Button =
         Button(this).apply {
-            text = label
+            text = I18n.tr(label)
             isAllCaps = false
             textSize = 13f
             setTextColor(redPale)
@@ -3055,7 +3073,7 @@ class MainActivity : Activity() {
 
     private fun bigButton(label: String, primary: Boolean, action: () -> Unit): Button =
         Button(this).apply {
-            text = label
+            text = I18n.tr(label)
             isAllCaps = false
             textSize = 15f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -3118,8 +3136,11 @@ class MainActivity : Activity() {
         column.addView(text("Conexão com o pedal", 16f, redSoft, bold = true))
         column.addView(
             text(
-                "Estado: $bleState" +
-                    if (identity.isNotBlank()) "\nPedal: $identity" else "",
+                if (identity.isNotBlank()) {
+                    "Estado: $bleState\nPedal: $identity"
+                } else {
+                    "Estado: $bleState"
+                },
                 13f,
                 muted,
             ).apply { setPadding(0, dp(6), 0, dp(8)) },
@@ -3152,7 +3173,7 @@ class MainActivity : Activity() {
         }
         fun autoButton(label: String, value: Boolean): Button =
             Button(this).apply {
-                text = label
+                text = I18n.tr(label)
                 isAllCaps = false
                 textSize = 14f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -3390,8 +3411,8 @@ class MainActivity : Activity() {
     private fun whenLabel(at: Long): String {
         if (at <= 0L) return "ainda não"
         return SimpleDateFormat(
-            "dd/MM/yyyy 'às' HH:mm",
-            Locale("pt", "BR"),
+            I18n.dateTimePattern(),
+            I18n.locale(),
         ).format(Date(at))
     }
 
@@ -3399,39 +3420,44 @@ class MainActivity : Activity() {
         val pedal = identity.ifBlank {
             lastPedalName.ifBlank { "nenhum guardado" }
         }
-        return "Estado: $bleState\n" +
-            "Pedal: $pedal\n" +
-            "Firmware: ${firmwareLabel()}\n" +
-            "Última leitura: ${whenLabel(lastReadAt)}\n" +
-            (if (lastReadMs > 0L) {
+        val lines = mutableListOf(
+            "Estado: $bleState",
+            "Pedal: $pedal",
+            "Firmware: ${firmwareLabel()}",
+            "Última leitura: ${whenLabel(lastReadAt)}",
+        )
+        if (lastReadMs > 0L) {
+            lines.add(
                 "Tempo da última leitura: " +
                     String.format(
-                        Locale("pt", "BR"), "%.1f", lastReadMs / 1000.0,
-                    ) + " s\n"
-            } else {
-                ""
-            }) +
-            "Última gravação: ${whenLabel(lastWriteAt)}\n" +
-            "Linhas guardadas: ${diagnosticLines.size} de 200"
+                        I18n.locale(), "%.1f", lastReadMs / 1000.0,
+                    ) + " s",
+            )
+        }
+        lines.add("Última gravação: ${whenLabel(lastWriteAt)}")
+        lines.add("Linhas guardadas: ${diagnosticLines.size} de 200")
+        return lines.joinToString("\n") { I18n.tr(it) }
     }
 
     private fun diagnosticTextForCopy(): String {
         val out = StringBuilder()
-        out.append("TankFree ${BuildConfig.VERSION_NAME}, diagnóstico\n")
+        out.append(
+            I18n.tr("TankFree ${BuildConfig.VERSION_NAME}, diagnóstico") + "\n",
+        )
         out.append(diagnosticSummary()).append("\n")
         var group = ""
         for (line in diagnosticLines) {
             val g = diagnosticGroup(line)
             if (g != group) {
                 group = g
-                out.append("\n").append(g).append("\n")
+                out.append("\n").append(I18n.tr(g)).append("\n")
             }
             // Bytes crus só aqui, e resumidos.
             val safe = line.replace(Regex("\\b[0-9a-fA-F]{32,}\\b")) {
                 it.value.take(8) + "... (" + it.value.length / 2 +
                     " bytes)"
             }
-            out.append("- ").append(safe).append("\n")
+            out.append("- ").append(I18n.tr(safe)).append("\n")
         }
         return out.toString().trim()
     }
@@ -3461,13 +3487,13 @@ class MainActivity : Activity() {
                 ) as ClipboardManager
                 clipboard.setPrimaryClip(
                     ClipData.newPlainText(
-                        "TankFree diagnóstico",
+                        I18n.tr("TankFree diagnóstico"),
                         diagnosticTextForCopy(),
                     ),
                 )
                 Toast.makeText(
                     this,
-                    "Diagnóstico copiado.",
+                    I18n.tr("Diagnóstico copiado."),
                     Toast.LENGTH_SHORT,
                 ).show()
             },
@@ -3482,18 +3508,18 @@ class MainActivity : Activity() {
                 if (diagnosticLines.isEmpty()) {
                     Toast.makeText(
                         this,
-                        "O diagnóstico já está vazio.",
+                        I18n.tr("O diagnóstico já está vazio."),
                         Toast.LENGTH_SHORT,
                     ).show()
                 } else {
                     AlertDialog.Builder(this)
-                        .setTitle("Limpar o diagnóstico?")
+                        .setTitle(I18n.tr("Limpar o diagnóstico?"))
                         .setMessage(
-                            "Apaga as linhas guardadas neste " +
+                            I18n.tr("Apaga as linhas guardadas neste " +
                                 "aparelho. Não mexe no pedal, " +
-                                "nos presets nem nos backups.",
+                                "nos presets nem nos backups."),
                         )
-                        .setPositiveButton("Limpar") { _, _ ->
+                        .setPositiveButton(I18n.tr("Limpar")) { _, _ ->
                             diagnosticLines.clear()
                             diagnosticOpen = false
                             getSharedPreferences(
@@ -3504,12 +3530,12 @@ class MainActivity : Activity() {
                                 .commit()
                             Toast.makeText(
                                 this,
-                                "Diagnóstico limpo.",
+                                I18n.tr("Diagnóstico limpo."),
                                 Toast.LENGTH_SHORT,
                             ).show()
                             render()
                         }
-                        .setNegativeButton("Cancelar", null)
+                        .setNegativeButton(I18n.tr("Cancelar"), null)
                         .show()
                 }
             },
@@ -3598,7 +3624,7 @@ class MainActivity : Activity() {
         }
         fun modeButton(label: String, value: Boolean): Button =
             Button(this).apply {
-                text = label
+                text = I18n.tr(label)
                 isAllCaps = false
                 textSize = 14f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -3639,7 +3665,87 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun languageSection(column: LinearLayout) {
+        column.addView(text("Idioma", 16f, redSoft, bold = true))
+        column.addView(
+            text(
+                "Português, inglês ou espanhol em toda a interface. " +
+                    "Sistema segue o idioma do aparelho. A troca vale " +
+                    "na hora, sem perder a conexão com o pedal.",
+                13f,
+                muted,
+            ).apply { setPadding(0, dp(6), 0, dp(8)) },
+        )
+        fun langButton(label: String, value: String): Button =
+            Button(this).apply {
+                text = I18n.tr(label)
+                isAllCaps = false
+                textSize = 14f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                val active = languageChoice == value
+                setTextColor(if (active) Color.WHITE else paper)
+                background = rounded(
+                    if (active) red else altBg,
+                    999,
+                    if (active) null else altStroke,
+                )
+                setPadding(dp(8), dp(11), dp(8), dp(11))
+                setOnClickListener {
+                    if (languageChoice != value) {
+                        languageChoice = value
+                        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+                            .putString("idioma", value)
+                            .apply()
+                        I18n.resolve(
+                            value,
+                            resources.configuration.locales[0].language,
+                        )
+                        render()
+                    }
+                }
+            }
+        val options = listOf(
+            "Sistema" to "sistema",
+            "Português" to "pt",
+            "English" to "en",
+            "Español" to "es",
+        )
+        for (rowIndex in 0 until 2) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            for (colIndex in 0 until 2) {
+                val (label, value) = options[rowIndex * 2 + colIndex]
+                row.addView(
+                    langButton(label, value),
+                    LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f,
+                    ).apply {
+                        setMargins(
+                            if (colIndex == 0) 0 else dp(5),
+                            0,
+                            if (colIndex == 0) dp(5) else 0,
+                            0,
+                        )
+                    },
+                )
+            }
+            column.addView(
+                row,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    setMargins(0, 0, 0, if (rowIndex == 0) dp(10) else dp(16))
+                },
+            )
+        }
+    }
+
     private fun updateSection(column: LinearLayout) {
+        languageSection(column)
         appearanceSection(column)
         column.addView(text("Atualização", 16f, redSoft, bold = true))
         column.addView(
@@ -3657,7 +3763,7 @@ class MainActivity : Activity() {
         })
         column.addView(
             text(
-                "Editor em português para o Tank-G v2, com interface em Kotlin e núcleo em Rust. " +
+                "Editor para o Tank-G v2 em português, inglês e espanhol, com interface em Kotlin e núcleo em Rust. " +
                     "Sem conta, sem nuvem e sem rastreador. A rede só é usada na atualização pelo GitHub " +
                     "e ao abrir o Ko-fi, se você tocar no botão abaixo.",
                 13f,
@@ -3710,7 +3816,7 @@ class MainActivity : Activity() {
         } catch (e: ActivityNotFoundException) {
             Toast.makeText(
                 this,
-                "Nenhum navegador neste aparelho para abrir o Ko-fi.",
+                I18n.tr("Nenhum navegador neste aparelho para abrir o Ko-fi."),
                 Toast.LENGTH_LONG,
             ).show()
         }
@@ -3761,8 +3867,8 @@ class MainActivity : Activity() {
                 bleState = "Sem permissão de Bluetooth"
                 Toast.makeText(
                     this,
-                    "Sem permissão de Bluetooth o TankFree não alcança o pedal. " +
-                        "O botão na tela Pedal pede de novo.",
+                    I18n.tr("Sem permissão de Bluetooth o TankFree não alcança o pedal. " +
+                        "O botão na tela Pedal pede de novo."),
                     Toast.LENGTH_LONG,
                 ).show()
                 render()
@@ -3777,7 +3883,7 @@ class MainActivity : Activity() {
             if (!auto) {
                 Toast.makeText(
                     this,
-                    "Conecte no pedal antes de reler no diagnóstico.",
+                    I18n.tr("Conecte no pedal antes de reler no diagnóstico."),
                     Toast.LENGTH_LONG,
                 ).show()
             }
@@ -3896,8 +4002,8 @@ class MainActivity : Activity() {
                 if (read.warning != null && auto) {
                     Toast.makeText(
                         this,
-                        "Conectado e lido: ${read.identity}. " +
-                            "Aviso: ${read.warning}.",
+                        I18n.tr("Conectado e lido: ${read.identity}. " +
+                            "Aviso: ${read.warning}."),
                         Toast.LENGTH_LONG,
                     ).show()
                     render()
@@ -3905,14 +4011,14 @@ class MainActivity : Activity() {
                     val complete = read.storedRead == 36
                     AlertDialog.Builder(this)
                         .setTitle(
-                            if (complete) {
+                            I18n.tr(if (complete) {
                                 "Leitura completa dos 36"
                             } else {
                                 "Leitura parcial, preset atual salvo"
-                            },
+                            }),
                         )
                         .setMessage(
-                            "${read.identity} respondeu e o preset " +
+                            I18n.tr("${read.identity} respondeu e o preset " +
                                 "atual foi lido e salvo neste aparelho. " +
                                 if (complete) {
                                     "Os 36 presets foram lidos um a um. "
@@ -3922,16 +4028,16 @@ class MainActivity : Activity() {
                                 "Aviso: ${read.warning}. Nada foi " +
                                 "escrito no pedal. O diagnóstico em " +
                                 "Ajustes mostra o resumo e o detalhe " +
-                                "de onde parou.",
+                                "de onde parou."),
                         )
-                        .setPositiveButton("Entendi", null)
+                        .setPositiveButton(I18n.tr("Entendi"), null)
                         .show()
                     render()
                 } else {
                     Toast.makeText(
                         this,
-                        "Leitura confirmada: ${read.identity}, " +
-                            "36 presets recebidos.",
+                        I18n.tr("Leitura confirmada: ${read.identity}, " +
+                            "36 presets recebidos."),
                         Toast.LENGTH_LONG,
                     ).show()
                     goTab("Pedal")
@@ -3943,19 +4049,19 @@ class MainActivity : Activity() {
                 if (auto) {
                     Toast.makeText(
                         this,
-                        "Conectou, mas a leitura não fechou: ${e.message}",
+                        I18n.tr("Conectou, mas a leitura não fechou: ${e.message}"),
                         Toast.LENGTH_LONG,
                     ).show()
                     render()
                     return@onFailure
                 }
                 AlertDialog.Builder(this)
-                    .setTitle("A leitura não fechou")
+                    .setTitle(I18n.tr("A leitura não fechou"))
                     .setMessage(
-                        "${e.message}\n\nNada foi escrito no pedal. " +
-                            "O diagnóstico em Ajustes mostra até onde foi.",
+                        I18n.tr("${e.message}\n\nNada foi escrito no pedal. " +
+                            "O diagnóstico em Ajustes mostra até onde foi."),
                     )
-                    .setPositiveButton("Entendi", null)
+                    .setPositiveButton(I18n.tr("Entendi"), null)
                     .show()
                 render()
             }
@@ -3970,7 +4076,7 @@ class MainActivity : Activity() {
         try {
             startActivityForResult(intent, reqImport)
         } catch (_: Exception) {
-            Toast.makeText(this, "Nenhum seletor de arquivos neste aparelho.", Toast.LENGTH_LONG)
+            Toast.makeText(this, I18n.tr("Nenhum seletor de arquivos neste aparelho."), Toast.LENGTH_LONG)
                 .show()
         }
     }
@@ -3981,7 +4087,7 @@ class MainActivity : Activity() {
         if (bank == null) {
             Toast.makeText(
                 this,
-                "Leia os 36 presets do pedal antes de exportar.",
+                I18n.tr("Leia os 36 presets do pedal antes de exportar."),
                 Toast.LENGTH_LONG,
             ).show()
             return
@@ -3998,7 +4104,7 @@ class MainActivity : Activity() {
         if (!assembled.optBoolean("ok")) {
             Toast.makeText(
                 this,
-                assembled.optString("error", "Não consegui montar o arquivo."),
+                I18n.tr(assembled.optString("error", "Não consegui montar o arquivo.")),
                 Toast.LENGTH_LONG,
             ).show()
             return
@@ -4012,11 +4118,11 @@ class MainActivity : Activity() {
                 bankHex.substring(it * 2, it * 2 + 2).toInt(16).toByte()
             }
         } catch (_: Exception) {
-            Toast.makeText(this, "Arquivo dos 36 inválido.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, I18n.tr("Arquivo dos 36 inválido."), Toast.LENGTH_LONG).show()
             return
         }
         if (bytes.size != 758) {
-            Toast.makeText(this, "Arquivo dos 36 inválido.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, I18n.tr("Arquivo dos 36 inválido."), Toast.LENGTH_LONG).show()
             return
         }
         pendingExportBytes = bytes
@@ -4033,7 +4139,7 @@ class MainActivity : Activity() {
         try {
             startActivityForResult(intent, reqExport)
         } catch (_: Exception) {
-            Toast.makeText(this, "Nenhum seletor de arquivos neste aparelho.", Toast.LENGTH_LONG)
+            Toast.makeText(this, I18n.tr("Nenhum seletor de arquivos neste aparelho."), Toast.LENGTH_LONG)
                 .show()
         }
     }
@@ -4047,7 +4153,7 @@ class MainActivity : Activity() {
         if (!out.optBoolean("ok")) {
             Toast.makeText(
                 this,
-                out.optString("error", "Preset inválido para .tkg."),
+                I18n.tr(out.optString("error", "Preset inválido para .tkg.")),
                 Toast.LENGTH_LONG,
             ).show()
             return
@@ -4066,7 +4172,7 @@ class MainActivity : Activity() {
         try {
             startActivityForResult(intent, reqExport)
         } catch (_: Exception) {
-            Toast.makeText(this, "Nenhum seletor de arquivos neste aparelho.", Toast.LENGTH_LONG)
+            Toast.makeText(this, I18n.tr("Nenhum seletor de arquivos neste aparelho."), Toast.LENGTH_LONG)
                 .show()
         }
     }
@@ -4079,7 +4185,7 @@ class MainActivity : Activity() {
                 .put("bytes", bytesJson(bytes)),
         )
         if (!out.optBoolean("ok")) {
-            Toast.makeText(this, out.optString("error", "Não consegui exportar."), Toast.LENGTH_LONG)
+            Toast.makeText(this, I18n.tr(out.optString("error", "Não consegui exportar.")), Toast.LENGTH_LONG)
                 .show()
             return
         }
@@ -4096,7 +4202,7 @@ class MainActivity : Activity() {
         try {
             startActivityForResult(intent, reqExport)
         } catch (_: Exception) {
-            Toast.makeText(this, "Nenhum seletor de arquivos neste aparelho.", Toast.LENGTH_LONG)
+            Toast.makeText(this, I18n.tr("Nenhum seletor de arquivos neste aparelho."), Toast.LENGTH_LONG)
                 .show()
         }
     }
@@ -4114,8 +4220,8 @@ class MainActivity : Activity() {
             )
         val now = System.currentTimeMillis()
         val whenText = SimpleDateFormat(
-            "dd/MM/yyyy 'às' HH:mm:ss",
-            Locale("pt", "BR"),
+            I18n.dateTimePattern(withSeconds = true),
+            I18n.locale(),
         ).format(Date(now))
         val nome = "Arquivo dos 36 importado em $whenText"
         val items = backupItems()
@@ -4130,17 +4236,17 @@ class MainActivity : Activity() {
         getSharedPreferences("tankfree", MODE_PRIVATE).edit()
             .putString("backups36", kept.toString()).apply()
         AlertDialog.Builder(this)
-            .setTitle("36 presets importados")
+            .setTitle(I18n.tr("36 presets importados"))
             .setMessage(
-                "O arquivo passou na conferência e ficou guardado na " +
+                I18n.tr("O arquivo passou na conferência e ficou guardado na " +
                     "biblioteca como \"$nome\". Gravar no pedal agora " +
                     "substitui os 36, um por vez, com backup do estado " +
-                    "atual antes e leitura de volta de cada um.",
+                    "atual antes e leitura de volta de cada um."),
             )
-            .setPositiveButton("Gravar no pedal agora") { _, _ ->
+            .setPositiveButton(I18n.tr("Gravar no pedal agora")) { _, _ ->
                 restoreBankFlow(nome, presets)
             }
-            .setNegativeButton("Só guardar", null)
+            .setNegativeButton(I18n.tr("Só guardar"), null)
             .show()
     }
 
@@ -4196,7 +4302,7 @@ class MainActivity : Activity() {
                         saveLibrary(items)
                         Toast.makeText(
                             this,
-                            "Preset .tkg importado e guardado na biblioteca.",
+                            I18n.tr("Preset .tkg importado e guardado na biblioteca."),
                             Toast.LENGTH_LONG,
                         ).show()
                         goTab("Pedal")
@@ -4222,14 +4328,14 @@ class MainActivity : Activity() {
                     saveLibrary(items)
                     Toast.makeText(
                         this,
-                        "Preset importado e guardado na biblioteca.",
+                        I18n.tr("Preset importado e guardado na biblioteca."),
                         Toast.LENGTH_LONG,
                     ).show()
                     goTab("Pedal")
                 } catch (e: Exception) {
                     Toast.makeText(
                         this,
-                        "Não consegui importar: ${e.message}",
+                        I18n.tr("Não consegui importar: ${e.message}"),
                         Toast.LENGTH_LONG,
                     ).show()
                 }
@@ -4248,19 +4354,19 @@ class MainActivity : Activity() {
                     }
                     Toast.makeText(
                         this,
-                        if (bytes != null && pendingExportIsBank) {
+                        I18n.tr(if (bytes != null && pendingExportIsBank) {
                             "Arquivo dos 36 presets exportado."
                         } else if (bytes != null) {
                             "Preset .tkg exportado."
                         } else {
                             "Preset exportado."
-                        },
+                        }),
                         Toast.LENGTH_SHORT,
                     ).show()
                 } catch (e: Exception) {
                     Toast.makeText(
                         this,
-                        "Não consegui exportar: ${e.message}",
+                        I18n.tr("Não consegui exportar: ${e.message}"),
                         Toast.LENGTH_LONG,
                     ).show()
                 }
@@ -4278,7 +4384,7 @@ class MainActivity : Activity() {
     private fun checkUpdate(manual: Boolean) {
         if (manual) {
             Toast.makeText(
-                this, "Procurando atualização.", Toast.LENGTH_SHORT
+                this, I18n.tr("Procurando atualização."), Toast.LENGTH_SHORT
             ).show()
         }
         Thread {
@@ -4289,36 +4395,42 @@ class MainActivity : Activity() {
                     release == null -> {
                         if (manual) {
                             AlertDialog.Builder(this)
-                                .setTitle("Não consegui checar")
+                                .setTitle(I18n.tr("Não consegui checar"))
                                 .setMessage(
-                                    "Não consegui checar atualização agora. " +
+                                    I18n.tr("Não consegui checar atualização agora. " +
                                         "Você está na versão " +
                                         "${BuildConfig.VERSION_NAME}. " +
-                                        "Confira a conexão e tente de novo."
+                                        "Confira a conexão e tente de novo.")
                                 )
-                                .setPositiveButton("Tentar de novo") { _, _ ->
+                                .setPositiveButton(I18n.tr("Tentar de novo")) { _, _ ->
                                     checkUpdate(manual = true)
                                 }
-                                .setNegativeButton("Fechar", null)
+                                .setNegativeButton(I18n.tr("Fechar"), null)
                                 .show()
                         }
                     }
                     UpdateChecker.isNewer(BuildConfig.VERSION_NAME, release.version) -> {
                         AlertDialog.Builder(this)
-                            .setTitle("Versão nova: ${release.tag}")
+                            .setTitle(I18n.tr("Versão nova: ${release.tag}"))
                             .setMessage(
-                                release.notes?.take(600)
-                                    ?: "Há uma versão nova do TankFree.",
+                                I18n.tr(
+                                    if (I18n.lang == I18n.Lang.PT) {
+                                        release.notes?.take(600)
+                                            ?: "Há uma versão nova do TankFree."
+                                    } else {
+                                        "Há uma versão nova do TankFree."
+                                    },
+                                ),
                             )
-                            .setPositiveButton("Baixar e instalar") { _, _ ->
+                            .setPositiveButton(I18n.tr("Baixar e instalar")) { _, _ ->
                                 downloadAndInstall(release)
                             }
-                            .setNegativeButton("Depois", null)
+                            .setNegativeButton(I18n.tr("Depois"), null)
                             .show()
                     }
                     manual -> Toast.makeText(
                         this,
-                        "Você já está na versão mais nova (${BuildConfig.VERSION_NAME}).",
+                        I18n.tr("Você já está na versão mais nova (${BuildConfig.VERSION_NAME})."),
                         Toast.LENGTH_LONG,
                     ).show()
                 }
@@ -4329,15 +4441,15 @@ class MainActivity : Activity() {
     private fun downloadAndInstall(release: UpdateChecker.Release) {
         if (release.apkUrl == null) {
             AlertDialog.Builder(this)
-                .setTitle("Sem APK na versão nova")
+                .setTitle(I18n.tr("Sem APK na versão nova"))
                 .setMessage(
-                    "A versão ${release.tag} não trouxe APK para baixar. " +
-                        "Tente de novo mais tarde."
+                    I18n.tr("A versão ${release.tag} não trouxe APK para baixar. " +
+                        "Tente de novo mais tarde.")
                 )
-                .setPositiveButton("Tentar de novo") { _, _ ->
+                .setPositiveButton(I18n.tr("Tentar de novo")) { _, _ ->
                     checkUpdate(manual = true)
                 }
-                .setNegativeButton("Fechar", null)
+                .setNegativeButton(I18n.tr("Fechar"), null)
                 .show()
             return
         }
@@ -4356,7 +4468,7 @@ class MainActivity : Activity() {
             addView(bar)
         }
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Atualização")
+            .setTitle(I18n.tr("Atualização"))
             .setView(box)
             .setCancelable(false)
             .show()
@@ -4366,12 +4478,13 @@ class MainActivity : Activity() {
                     runOnUiThread {
                         if (percent == null) {
                             bar.isIndeterminate = true
-                            label.text = "Baixando a versão ${release.tag}."
+                            label.text = I18n.tr("Baixando a versão ${release.tag}.")
                         } else {
                             bar.isIndeterminate = false
                             bar.progress = percent
-                            label.text =
-                                "Baixando a versão ${release.tag}: $percent%."
+                            label.text = I18n.tr(
+                                "Baixando a versão ${release.tag}: $percent%.",
+                            )
                         }
                     }
                 }
@@ -4383,16 +4496,16 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     dialog.dismiss()
                     AlertDialog.Builder(this)
-                        .setTitle("O download falhou")
+                        .setTitle(I18n.tr("O download falhou"))
                         .setMessage(
-                            (e.message ?: "Falha ao baixar a atualização.") +
+                            I18n.tr((e.message ?: "Falha ao baixar a atualização.") +
                                 " Nada foi instalado e a versão atual " +
-                                "continua funcionando."
+                                "continua funcionando.")
                         )
-                        .setPositiveButton("Tentar de novo") { _, _ ->
+                        .setPositiveButton(I18n.tr("Tentar de novo")) { _, _ ->
                             downloadAndInstall(release)
                         }
-                        .setNegativeButton("Fechar", null)
+                        .setNegativeButton(I18n.tr("Fechar"), null)
                         .show()
                 }
             }
@@ -4405,8 +4518,8 @@ class MainActivity : Activity() {
             pendingInstallFile = file
             Toast.makeText(
                 this,
-                "APK da versão ${release.tag} baixado. Permita instalar " +
-                    "apps desta fonte e o instalador abre ao voltar.",
+                I18n.tr("APK da versão ${release.tag} baixado. Permita instalar " +
+                    "apps desta fonte e o instalador abre ao voltar."),
                 Toast.LENGTH_LONG,
             ).show()
             ApkInstaller.requestPermission(this)
@@ -4414,15 +4527,15 @@ class MainActivity : Activity() {
         }
         if (!ApkInstaller.installApk(this, file)) {
             AlertDialog.Builder(this)
-                .setTitle("O instalador não abriu")
+                .setTitle(I18n.tr("O instalador não abriu"))
                 .setMessage(
-                    "O APK da versão ${release.tag} baixou, mas o " +
-                        "instalador do Android não abriu."
+                    I18n.tr("O APK da versão ${release.tag} baixou, mas o " +
+                        "instalador do Android não abriu.")
                 )
-                .setPositiveButton("Tentar de novo") { _, _ ->
+                .setPositiveButton(I18n.tr("Tentar de novo")) { _, _ ->
                     installDownloaded(release, file)
                 }
-                .setNegativeButton("Fechar", null)
+                .setNegativeButton(I18n.tr("Fechar"), null)
                 .show()
         }
     }
