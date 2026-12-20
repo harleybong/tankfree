@@ -17,6 +17,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -103,7 +104,8 @@ class BleClient(
     private var found: BluetoothDevice? = null
     private var activeScanner: android.bluetooth.le.BluetoothLeScanner? = null
     private var activeScanCallback: ScanCallback? = null
-    private var pendingOutcome: ((Boolean) -> Unit)? = null
+    private val pendingOutcomes = mutableListOf<(Boolean) -> Unit>()
+    private var connecting = false
     private var pendingDisplayName: String? = null
     private var connectDeadline: Runnable? = null
 
@@ -122,8 +124,23 @@ class BleClient(
     @Volatile
     private var manualDisconnect = false
 
-    @Volatile
-    private var busy = false
+    /**
+     * Fila única do pedal: leitura, edição ao vivo, salvar,
+     * trocar, bypass, loopback, restaurar e reler esperam a vez
+     * aqui, um comando por vez. Pedido equivalente pendente é
+     * substituído pelo mais novo. Nenhuma rota recusa por
+     * concorrência nem lança exceção para quem chamou.
+     */
+    private val queue = PedalQueue(
+        deliver = { block -> main.post(block) },
+        onCallbackError = { label, e ->
+            Log.e("TankFree", "callback de $label falhou", e)
+            log("Erro ao mostrar o resultado de $label: ${e.message}")
+        },
+        onQueued = { label, pos ->
+            log("Pedido de $label entrou na fila do pedal, posição $pos.")
+        },
+    )
 
     private val rxBuffer = mutableListOf<Byte>()
     @Volatile
@@ -138,8 +155,30 @@ class BleClient(
     @Volatile
     private var mtu = 23
 
-    private fun log(msg: String) = main.post { onLog(msg) }
-    private fun state(msg: String) = main.post { onState(msg) }
+    /** Entrega na tela principal sem deixar callback virar crash. */
+    private fun safeMain(label: String, block: () -> Unit) {
+        main.post {
+            try {
+                block()
+            } catch (e: Throwable) {
+                Log.e("TankFree", "callback de $label falhou", e)
+                try {
+                    onLog("Erro ao mostrar $label: ${e.message}")
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun log(msg: String) = safeMain("diagnóstico") { onLog(msg) }
+    private fun state(msg: String) = safeMain("estado") { onState(msg) }
+
+    private fun <T> enqueue(
+        key: String?,
+        label: String,
+        work: () -> T,
+        onDone: (Result<T>) -> Unit,
+    ) = queue.enqueue(key, label, work, onDone)
 
     /**
      * Prioridade alta só durante leitura e gravação, como na
@@ -161,9 +200,20 @@ class BleClient(
     }
 
     private fun finishOutcome(success: Boolean) {
-        val outcome = pendingOutcome ?: return
-        pendingOutcome = null
-        main.post { outcome(success) }
+        val outcomes = synchronized(pendingOutcomes) {
+            val copy = pendingOutcomes.toList()
+            pendingOutcomes.clear()
+            copy
+        }
+        for (outcome in outcomes) {
+            safeMain("conexão") { outcome(success) }
+        }
+    }
+
+    private fun addOutcome(onOutcome: ((Boolean) -> Unit)?) {
+        if (onOutcome != null) {
+            synchronized(pendingOutcomes) { pendingOutcomes.add(onOutcome) }
+        }
     }
 
     /**
@@ -179,7 +229,15 @@ class BleClient(
         onOutcome: ((Boolean) -> Unit)? = null,
     ) {
         if (ready) {
-            onOutcome?.invoke(true)
+            if (onOutcome != null) safeMain("conexão") { onOutcome(true) }
+            return
+        }
+        if (scanning || connecting) {
+            // Reconexão automática e toque manual ao mesmo tempo
+            // dividem a mesma tentativa: ninguém perde o aviso
+            // de fim nem reinicia a busca por cima.
+            addOutcome(onOutcome)
+            log("Já há uma procura ou conexão com o pedal em andamento, aguardando ela.")
             return
         }
         val manager = ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
@@ -187,7 +245,7 @@ class BleClient(
         if (adapter == null || !adapter.isEnabled) {
             state("Bluetooth desligado")
             log("Bluetooth desligado ou indisponível. Ligue o Bluetooth e tente de novo.")
-            onOutcome?.invoke(false)
+            if (onOutcome != null) safeMain("conexão") { onOutcome(false) }
             return
         }
         if (targetAddress != null &&
@@ -195,20 +253,20 @@ class BleClient(
         ) {
             state("Último pedal inválido")
             log("O endereço guardado do último pedal não é válido. Procure o pedal de novo.")
-            onOutcome?.invoke(false)
+            if (onOutcome != null) safeMain("conexão") { onOutcome(false) }
             return
         }
         val scanner = adapter.bluetoothLeScanner
         if (scanner == null) {
             state("Bluetooth indisponível")
             log("Este aparelho não expôs o scanner Bluetooth LE.")
-            onOutcome?.invoke(false)
+            if (onOutcome != null) safeMain("conexão") { onOutcome(false) }
             return
         }
         activeScanner?.let { old ->
             activeScanCallback?.let { stopScan(old, it) }
         }
-        pendingOutcome = onOutcome
+        addOutcome(onOutcome)
         pendingDisplayName = targetName
         manualDisconnect = false
         found = null
@@ -226,6 +284,7 @@ class BleClient(
         }
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
+              try {
                 val name = result.device.name ?: result.scanRecord?.deviceName ?: ""
                 val services = result.scanRecord?.serviceUuids?.map { it.uuid } ?: emptyList()
                 val looksLikePedal = if (targetAddress != null) {
@@ -245,10 +304,15 @@ class BleClient(
                     stopScan(scanner, this)
                     connect(result.device)
                 }
+              } catch (e: Throwable) {
+                Log.e("TankFree", "resultado de busca falhou", e)
+                log("Erro ao tratar aparelho encontrado: ${e.message}")
+              }
             }
 
             override fun onScanFailed(errorCode: Int) {
                 scanning = false
+                connecting = false
                 state("Busca falhou")
                 log("A busca Bluetooth falhou com código $errorCode.")
                 finishOutcome(false)
@@ -267,15 +331,16 @@ class BleClient(
             } else {
                 scanner.startScan(callback)
             }
-        } catch (e: SecurityException) {
+        } catch (e: Throwable) {
             scanning = false
+            connecting = false
             state("Sem permissão")
-            log("Permissão de Bluetooth negada: ${e.message}")
+            log("Busca Bluetooth não começou: ${e.message}")
             finishOutcome(false)
             return
         }
         main.postDelayed({
-            if (scanning && found == null) {
+            if (scanning && found == null && activeScanCallback === callback) {
                 stopScan(scanner, callback)
                 if (targetAddress != null) {
                     state("Último pedal não encontrado")
@@ -322,13 +387,26 @@ class BleClient(
         )
         manualDisconnect = false
         ready = false
+        connecting = true
         connectedAddress = device.address
         connectDeadline?.let { main.removeCallbacks(it) }
-        gatt?.close()
-        gatt = device.connectGatt(ctx, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        try {
+            gatt?.close()
+        } catch (_: Throwable) {
+        }
+        gatt = try {
+            device.connectGatt(ctx, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        } catch (e: Throwable) {
+            connecting = false
+            log("Não consegui abrir a conexão com o pedal: ${e.message}")
+            state("Falha na conexão")
+            finishOutcome(false)
+            return
+        }
         val deadline = Runnable {
             if (!ready) {
                 manualDisconnect = true
+                connecting = false
                 state("Tempo esgotado na conexão")
                 log("O pedal apareceu, mas a conexão não fechou em 15 segundos. A tentativa parou.")
                 try {
@@ -349,6 +427,13 @@ class BleClient(
 
     fun disconnect() {
         manualDisconnect = true
+        connecting = false
+        queue.cancelPending(
+            IllegalStateException(
+                "conexão com o pedal encerrada, pedido cancelado",
+            ),
+        )
+        pendingLatch?.countDown()
         activeScanner?.let { scanner ->
             activeScanCallback?.let { stopScan(scanner, it) }
         }
@@ -370,6 +455,7 @@ class BleClient(
     private val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+          try {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 connectedName = g.device.name ?: pendingDisplayName ?: "Tank-G v2"
                 connectedAddress = g.device.address
@@ -384,6 +470,7 @@ class BleClient(
                 val wasReady = ready
                 val manual = manualDisconnect
                 ready = false
+                connecting = false
                 connectedName = null
                 connectedAddress = null
                 writeChar = null
@@ -391,26 +478,44 @@ class BleClient(
                 state("Desconectado")
                 log("Conexão Bluetooth encerrada (status $status).")
                 pendingLatch?.countDown()
+                queue.cancelPending(
+                    IllegalStateException(
+                        "conexão com o pedal caiu, pedido cancelado",
+                    ),
+                )
                 if (!manual && wasReady) {
-                    main.post { onDisconnected() }
+                    safeMain("queda de conexão") { onDisconnected() }
                 } else if (!manual) {
                     finishOutcome(false)
                 }
             }
+          } catch (e: Throwable) {
+            Log.e("TankFree", "mudança de conexão falhou", e)
+            log("Erro ao tratar mudança de conexão: ${e.message}")
+          }
         }
 
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
-            this@BleClient.mtu = mtu
-            log("MTU negociado: $mtu.")
-            g.discoverServices()
+            try {
+                this@BleClient.mtu = mtu
+                log("MTU negociado: $mtu.")
+                g.discoverServices()
+            } catch (e: Throwable) {
+                Log.e("TankFree", "MTU falhou", e)
+                log("Erro ao listar serviços do pedal: ${e.message}")
+                connecting = false
+                finishOutcome(false)
+            }
         }
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+          try {
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 log("Falha ao listar serviços, status $status.")
                 state("Falha na descoberta")
+                connecting = false
                 finishOutcome(false)
                 return
             }
@@ -426,6 +531,7 @@ class BleClient(
             if (service == null || notify == null || writeChar == null) {
                 log("O serviço ae40 com ae41 e ae42 não apareceu. Leitura não tentada.")
                 state("Canal do pedal não encontrado")
+                connecting = false
                 finishOutcome(false)
                 return
             }
@@ -454,10 +560,17 @@ class BleClient(
                     log("Canal do pedal pronto.")
                     val name = connectedName ?: "Tank-G v2"
                     val address = connectedAddress ?: g.device.address
+                    connecting = false
                     finishOutcome(true)
-                    main.post { onReady(name, address) }
+                    safeMain("pedal pronto") { onReady(name, address) }
                 }
             }, 200)
+          } catch (e: Throwable) {
+            Log.e("TankFree", "descoberta de serviços falhou", e)
+            log("Erro ao abrir o canal do pedal: ${e.message}")
+            connecting = false
+            finishOutcome(false)
+          }
         }
 
         override fun onCharacteristicChanged(
@@ -465,7 +578,12 @@ class BleClient(
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray,
         ) {
-            onNotify(value)
+            try {
+                onNotify(value)
+            } catch (e: Throwable) {
+                Log.e("TankFree", "notificação falhou", e)
+                log("Erro ao tratar resposta do pedal: ${e.message}")
+            }
         }
 
         @Deprecated("API antiga")
@@ -473,8 +591,13 @@ class BleClient(
             g: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic,
         ) {
-            @Suppress("DEPRECATION")
-            characteristic.value?.let { onNotify(it) }
+            try {
+                @Suppress("DEPRECATION")
+                characteristic.value?.let { onNotify(it) }
+            } catch (e: Throwable) {
+                Log.e("TankFree", "notificação falhou", e)
+                log("Erro ao tratar resposta do pedal: ${e.message}")
+            }
         }
     }
 
@@ -493,15 +616,37 @@ class BleClient(
         rxNotifications += 1
         rxBytes += value.size
         synchronized(rxBuffer) {
+            if (pendingLatch == null) {
+                // Resposta atrasada de pedido que já deu tempo
+                // limite ou caiu: descarta, para não completar
+                // o próximo pedido com quadro velho.
+                rxBuffer.clear()
+                return
+            }
+            // Resposta válida maior conhecida é a imagem de
+            // 773 bytes. Quadro declarado maior que isso é
+            // ruído ou dessincronia: descarta o buffer em vez
+            // de crescer sem limite ou alocar tamanho absurdo
+            // no fio do Bluetooth, que derrubava o app.
+            if (rxBuffer.size + value.size > 8192) {
+                rxBuffer.clear()
+                log("Resposta do pedal grande demais, trecho descartado.")
+                return
+            }
             rxBuffer.addAll(value.toList())
             while (rxBuffer.size >= 6) {
                 val n = (rxBuffer[3].toInt() and 0xFF) or
                     ((rxBuffer[4].toInt() and 0xFF) shl 8) or
                     ((rxBuffer[5].toInt() and 0xFF) shl 16)
+                if (n > 4096) {
+                    rxBuffer.clear()
+                    log("Quadro do pedal com tamanho inválido, trecho descartado.")
+                    break
+                }
                 val total = 6 + n + 1
                 if (rxBuffer.size < total) break
                 val frame = ByteArray(total) { rxBuffer[it] }
-                repeat(total) { rxBuffer.removeAt(0) }
+                rxBuffer.subList(0, total).clear()
                 pendingReply = frame
                 pendingLatch?.countDown()
             }
@@ -517,12 +662,13 @@ class BleClient(
     ): ByteArray {
         val g = gatt ?: throw IllegalStateException("sem conexão Bluetooth")
         val ch = writeChar ?: throw IllegalStateException("canal ae41 não encontrado")
-        synchronized(rxBuffer) { rxBuffer.clear() }
         rxNotifications = 0
         rxBytes = 0
         pendingReply = null
         val latch = CountDownLatch(1)
         pendingLatch = latch
+        synchronized(rxBuffer) { rxBuffer.clear() }
+        try {
         // Quadro maior que o MTU vai em pedaços seguidos, como na
         // fonte aberta. Os quadros desta versão cabem num envio
         // no MTU negociado, o pedaço é só proteção.
@@ -574,8 +720,18 @@ class BleClient(
                     "$rxNotifications notificações.",
             )
         }
+        if (!ready) {
+            throw IllegalStateException(
+                "conexão com o pedal caiu durante o pedido de $what",
+            )
+        }
         return pendingReply
             ?: throw IllegalStateException("resposta vazia no pedido de $what")
+        } finally {
+            // Tempo limite, queda ou sucesso: a trava deste
+            // pedido sai e a fila anda para o próximo.
+            if (pendingLatch === latch) pendingLatch = null
+        }
     }
 
     private fun frameFromRust(json: JSONObject): ByteArray {
@@ -666,24 +822,18 @@ class BleClient(
      * completo dos 36. Somente leitura, em fio de fundo.
      */
     fun readCurrent(onDone: (Result<CurrentResult>) -> Unit) {
-        if (busy) {
-            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
-            return
-        }
-        busy = true
-        Thread {
+        enqueue("leitura-atual", "leitura do preset atual", work = {
             try {
                 setPriority(true)
                 val result = readIdentityAndCurrent()
-                main.post { onDone(Result.success(result)) }
-            } catch (e: Exception) {
+                return@enqueue result
+            } catch (e: Throwable) {
                 log("Leitura do preset atual falhou: ${e.message}")
-                main.post { onDone(Result.failure(e)) }
+                throw e
             } finally {
                 setPriority(false)
-                busy = false
             }
-        }.start()
+        }, onDone = onDone)
     }
 
     /**
@@ -699,12 +849,7 @@ class BleClient(
         onCurrent: ((CurrentResult) -> Unit)? = null,
         onDone: (Result<ReadResult>) -> Unit,
     ) {
-        if (busy) {
-            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
-            return
-        }
-        busy = true
-        Thread {
+        enqueue("leitura-36", "leitura dos 36 presets", work = {
             val startedAt = System.currentTimeMillis()
             try {
                 setPriority(true)
@@ -712,7 +857,7 @@ class BleClient(
                 // Preset atual já vai para a tela, sem esperar os
                 // 36. A grade só fecha quando os guardados lerem,
                 // nada de fingir grade completa antes.
-                if (onCurrent != null) main.post { onCurrent(base) }
+                if (onCurrent != null) safeMain("preset atual") { onCurrent(base) }
                 val identity = base.identity
                 val global = base.global
                 val current = base.currentPreset
@@ -837,25 +982,18 @@ class BleClient(
                             elapsedMs / 1000.0,
                         ) + " s.",
                 )
-                main.post {
-                    onDone(
-                        Result.success(
-                            ReadResult(
-                                identity, global, current,
-                                bankHex, stored, warning, base.loopback,
-                                elapsedMs,
-                            ),
-                        ),
-                    )
-                }
-            } catch (e: Exception) {
+                return@enqueue ReadResult(
+                    identity, global, current,
+                    bankHex, stored, warning, base.loopback,
+                    elapsedMs,
+                )
+            } catch (e: Throwable) {
                 log("Teste de leitura falhou: ${e.message}")
-                main.post { onDone(Result.failure(e)) }
+                throw e
             } finally {
                 setPriority(false)
-                busy = false
             }
-        }.start()
+        }, onDone = onDone)
     }
 
     /**
@@ -893,12 +1031,7 @@ class BleClient(
         switchIndex: Int?,
         onDone: (Result<Unit>) -> Unit,
     ) {
-        if (busy) {
-            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
-            return
-        }
-        busy = true
-        Thread {
+        enqueue(if (switchIndex != null) "live-chave-$switchIndex" else "live-botoes", "ajuste ao vivo", work = {
             try {
                 requireReady("editar")
                 if (switchIndex != null) {
@@ -915,24 +1048,16 @@ class BleClient(
                         "ajuste dos botões",
                     )
                 }
-                main.post { onDone(Result.success(Unit)) }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 log("Edição ao vivo falhou: ${e.message}")
-                main.post { onDone(Result.failure(e)) }
-            } finally {
-                busy = false
+                throw e
             }
-        }.start()
+        }, onDone = onDone)
     }
 
     /** Desfazer ao vivo por completo: chaves, botões e LED. */
     fun restoreLive(preset: ByteArray, onDone: (Result<Unit>) -> Unit) {
-        if (busy) {
-            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
-            return
-        }
-        busy = true
-        Thread {
+        enqueue("live-desfazer", "desfazer ao vivo", work = {
             try {
                 requireReady("desfazer")
                 for (i in 0..3) {
@@ -955,24 +1080,16 @@ class BleClient(
                         .put("bytes", bytesToHex(preset)),
                     "cor do LED",
                 )
-                main.post { onDone(Result.success(Unit)) }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 log("Desfazer ao vivo falhou: ${e.message}")
-                main.post { onDone(Result.failure(e)) }
-            } finally {
-                busy = false
+                throw e
             }
-        }.start()
+        }, onDone = onDone)
     }
 
     /** Cor do LED ao vivo, escrita volátil já provada. */
     fun writeLed(preset: ByteArray, onDone: (Result<Unit>) -> Unit) {
-        if (busy) {
-            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
-            return
-        }
-        busy = true
-        Thread {
+        enqueue("live-led", "cor do LED", work = {
             try {
                 requireReady("mudar a cor do LED")
                 writeFrame(
@@ -980,14 +1097,11 @@ class BleClient(
                         .put("bytes", bytesToHex(preset)),
                     "cor do LED",
                 )
-                main.post { onDone(Result.success(Unit)) }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 log("Cor do LED falhou: ${e.message}")
-                main.post { onDone(Result.failure(e)) }
-            } finally {
-                busy = false
+                throw e
             }
-        }.start()
+        }, onDone = onDone)
     }
 
     /**
@@ -1001,12 +1115,7 @@ class BleClient(
         on: Boolean,
         onDone: (Result<WriteResult>) -> Unit,
     ) {
-        if (busy) {
-            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
-            return
-        }
-        busy = true
-        Thread {
+        enqueue("bypass-$on", "bypass", work = {
             try {
                 requireReady("mudar o bypass")
                 if (on) {
@@ -1034,9 +1143,7 @@ class BleClient(
                         )
                     }
                     log("Bypass ligado e conferido na leitura de volta.")
-                    main.post {
-                        onDone(Result.success(WriteResult(global, current)))
-                    }
+                    return@enqueue WriteResult(global, current)
                 } else {
                     writeFrame(
                         JSONObject().put("cmd", "frame_write_select")
@@ -1055,17 +1162,13 @@ class BleClient(
                         )
                     }
                     log("Bypass desligado, preset recarregado e conferido.")
-                    main.post {
-                        onDone(Result.success(WriteResult(global, current)))
-                    }
+                    return@enqueue WriteResult(global, current)
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 log("Bypass falhou: ${e.message}")
-                main.post { onDone(Result.failure(e)) }
-            } finally {
-                busy = false
+                throw e
             }
-        }.start()
+        }, onDone = onDone)
     }
 
     /**
@@ -1074,12 +1177,7 @@ class BleClient(
      * conferir. Sem commit, o estado fica no pedal.
      */
     fun setLoopback(on: Boolean, onDone: (Result<Boolean>) -> Unit) {
-        if (busy) {
-            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
-            return
-        }
-        busy = true
-        Thread {
+        enqueue("loopback-$on", "loopback", work = {
             try {
                 requireReady("mudar o loopback")
                 writeFrame(
@@ -1102,14 +1200,12 @@ class BleClient(
                         "Loopback desligado e conferido."
                     },
                 )
-                main.post { onDone(Result.success(now)) }
-            } catch (e: Exception) {
+                return@enqueue now
+            } catch (e: Throwable) {
                 log("Loopback falhou: ${e.message}")
-                main.post { onDone(Result.failure(e)) }
-            } finally {
-                busy = false
+                throw e
             }
-        }.start()
+        }, onDone = onDone)
     }
 
     /**
@@ -1118,12 +1214,7 @@ class BleClient(
      * preset atual para confirmar onde o pedal parou.
      */
     fun selectPreset(slot: Int, onDone: (Result<WriteResult>) -> Unit) {
-        if (busy) {
-            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
-            return
-        }
-        busy = true
-        Thread {
+        enqueue("trocar-$slot", "troca de preset", work = {
             try {
                 requireReady("trocar de preset")
                 state("Trocando de preset")
@@ -1153,14 +1244,12 @@ class BleClient(
                     )
                 }
                 state("Pedal conectado")
-                main.post { onDone(Result.success(WriteResult(global, current))) }
-            } catch (e: Exception) {
+                return@enqueue WriteResult(global, current)
+            } catch (e: Throwable) {
                 log("Troca de preset falhou: ${e.message}")
-                main.post { onDone(Result.failure(e)) }
-            } finally {
-                busy = false
+                throw e
             }
-        }.start()
+        }, onDone = onDone)
     }
 
     /**
@@ -1177,12 +1266,7 @@ class BleClient(
         originalSlot: ByteArray?,
         onDone: (Result<WriteResult>) -> Unit,
     ) {
-        if (busy) {
-            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
-            return
-        }
-        busy = true
-        Thread {
+        enqueue("salvar-$slot", "gravação no pedal", work = {
             try {
                 requireReady("gravar")
                 setPriority(true)
@@ -1210,15 +1294,14 @@ class BleClient(
                 }
                 log("Gravação conferida byte a byte no preset ${slot + 1}.")
                 state("Pedal conectado")
-                main.post { onDone(Result.success(WriteResult(global, current))) }
-            } catch (e: Exception) {
+                return@enqueue WriteResult(global, current)
+            } catch (e: Throwable) {
                 log("Gravação falhou: ${e.message}")
-                main.post { onDone(Result.failure(e)) }
+                throw e
             } finally {
                 setPriority(false)
-                busy = false
             }
-        }.start()
+        }, onDone = onDone)
     }
 
     private fun writeSlotAndVerify(
@@ -1282,16 +1365,17 @@ class BleClient(
         selectSlot: Int,
         onDone: (Result<WriteResult>) -> Unit,
     ) {
-        if (busy) {
-            onDone(Result.failure(IllegalStateException("já há uma operação com o pedal em andamento")))
-            return
-        }
         if (presets.size != 36) {
-            onDone(Result.failure(IllegalStateException("restaurar precisa dos 36 presets")))
+            safeMain("restauração") {
+                onDone(
+                    Result.failure(
+                        IllegalStateException("restaurar precisa dos 36 presets"),
+                    ),
+                )
+            }
             return
         }
-        busy = true
-        Thread {
+        enqueue("restaurar-36", "restauração dos 36 presets", work = {
             try {
                 requireReady("restaurar")
                 setPriority(true)
@@ -1332,17 +1416,14 @@ class BleClient(
                 }
                 log("Restauração conferida: 36 presets iguais, byte a byte.")
                 state("Pedal conectado")
-                main.post {
-                    onDone(Result.success(WriteResult(global, current, stored)))
-                }
-            } catch (e: Exception) {
+                return@enqueue WriteResult(global, current, stored)
+            } catch (e: Throwable) {
                 log("Restauração falhou: ${e.message}")
-                main.post { onDone(Result.failure(e)) }
+                throw e
             } finally {
                 setPriority(false)
-                busy = false
             }
-        }.start()
+        }, onDone = onDone)
     }
 
     private fun hexToBytes(hex: String): ByteArray =

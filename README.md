@@ -13,6 +13,11 @@ números acompanham o idioma. Nomes de amp e cab, Tank-G e
 Ko-fi ficam como são. As chaves dos três idiomas são conferidas
 por `scripts/check-i18n.py` antes de subir código.
 
+Toda operação com o pedal passa por uma fila única, um comando
+por vez: pedido novo espera a vez em vez de ser recusado,
+toque repetido não duplica salvar nem trocar, e queda de
+conexão cancela o que estava esperando com aviso honesto.
+
 A identidade é preto profundo com vermelho de pedal de
 distorção, no celular e no tablet, em dois modos escuros com
 escolha em Ajustes: escuro normal, padrão, com brilho de palco
@@ -113,7 +118,7 @@ APK sem Gradle, padrão usado neste ambiente:
 
 ```sh
 ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-  ./scripts/build-apk-manual.sh 1.0.4 10
+  ./scripts/build-apk-manual.sh 1.0.5 11
 ```
 
 A chave de assinatura fica fora do repositório, em `.tools/` no

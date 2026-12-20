@@ -136,6 +136,7 @@ class MainActivity : Activity() {
     private var diagnosticSaveScheduled = false
     private var logRenderScheduled = false
     private var pendingLiveAfterRead = false
+    private var pendingLedAfterRead = false
 
     // Diagnóstico compacto, igual ao padrão dos outros apps:
     // linhas curtas guardadas só neste aparelho, no máximo as
@@ -652,6 +653,9 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
+        // Callback atrasado depois de fechar o app não redesenha
+        // janela morta nem vira crash.
+        if (destroying) return
         // No preto OLED as barras do sistema ficam pretas puras.
         // No escuro normal, transparentes sobre o brilho do fundo.
         window.statusBarColor = if (oled) Color.BLACK else Color.TRANSPARENT
@@ -1785,7 +1789,11 @@ class MainActivity : Activity() {
                         presetBytes[18] = rgb[0]
                         presetBytes[19] = rgb[1]
                         presetBytes[20] = rgb[2]
-                        if (source == Source.PEDAL && ble.ready) {
+                        if (source == Source.PEDAL && ble.ready && readingPedal) {
+                            // Igual ao ajuste ao vivo: fica local
+                            // e vai uma vez quando a leitura fechar.
+                            pendingLedAfterRead = true
+                        } else if (source == Source.PEDAL && ble.ready) {
                             ble.writeLed(bytesToByteArray(presetBytes)) { result ->
                                 result.onFailure { e ->
                                     Toast.makeText(
@@ -3999,6 +4007,20 @@ class MainActivity : Activity() {
                     pendingLiveAfterRead = false
                     if (!bypassOn) sendLive(switchIndex = null)
                 }
+                if (pendingLedAfterRead) {
+                    pendingLedAfterRead = false
+                    if (!bypassOn && ble.ready) {
+                        ble.writeLed(bytesToByteArray(presetBytes)) { result ->
+                            result.onFailure { e ->
+                                Toast.makeText(
+                                    this,
+                                    I18n.tr("Não consegui mudar o LED: ${e.message}"),
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        }
+                    }
+                }
                 if (read.warning != null && auto) {
                     Toast.makeText(
                         this,
@@ -4045,6 +4067,7 @@ class MainActivity : Activity() {
             }.onFailure { e ->
                 readingPedal = false
                 pendingLiveAfterRead = false
+                pendingLedAfterRead = false
                 bleState = "Falha na leitura"
                 if (auto) {
                     Toast.makeText(
@@ -4388,9 +4411,15 @@ class MainActivity : Activity() {
             ).show()
         }
         Thread {
-            val release = UpdateChecker.latest()
-            if (release != null) UpdateChecker.markChecked(this)
+            val release = try {
+                UpdateChecker.latest().also {
+                    if (it != null) UpdateChecker.markChecked(this)
+                }
+            } catch (_: Throwable) {
+                null
+            }
             runOnUiThread {
+                if (destroying) return@runOnUiThread
                 when {
                     release == null -> {
                         if (manual) {
@@ -4489,12 +4518,13 @@ class MainActivity : Activity() {
                     }
                 }
                 runOnUiThread {
-                    dialog.dismiss()
-                    installDownloaded(release, file)
+                    try { dialog.dismiss() } catch (_: Throwable) {}
+                    if (!destroying) installDownloaded(release, file)
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 runOnUiThread {
-                    dialog.dismiss()
+                    try { dialog.dismiss() } catch (_: Throwable) {}
+                    if (destroying) return@runOnUiThread
                     AlertDialog.Builder(this)
                         .setTitle(I18n.tr("O download falhou"))
                         .setMessage(
