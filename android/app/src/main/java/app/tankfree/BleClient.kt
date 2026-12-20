@@ -554,6 +554,7 @@ class BleClient(
             // Espera curta depois de ligar as notificações,
             // como na sequência documentada da fonte aberta.
             main.postDelayed({
+              try {
                 if (gatt == g && connectedName != null) {
                     ready = true
                     connectDeadline?.let { main.removeCallbacks(it) }
@@ -565,6 +566,12 @@ class BleClient(
                     finishOutcome(true)
                     safeMain("pedal pronto") { onReady(name, address) }
                 }
+              } catch (e: Throwable) {
+                Log.e("TankFree", "canal pronto falhou", e)
+                log("Erro ao abrir o canal do pedal: ${e.message}")
+                connecting = false
+                finishOutcome(false)
+              }
             }, 200)
           } catch (e: Throwable) {
             Log.e("TankFree", "descoberta de serviços falhou", e)

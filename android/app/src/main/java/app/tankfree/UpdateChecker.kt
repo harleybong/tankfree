@@ -48,7 +48,18 @@ object UpdateChecker {
                 c.disconnect()
                 return null
             }
-            val body = c.inputStream.bufferedReader().use { it.readText() }
+            val body = c.inputStream.use { input ->
+                val limit = 512 * 1024
+                val buffer = ByteArray(limit + 1)
+                var total = 0
+                while (total <= limit) {
+                    val read = input.read(buffer, total, buffer.size - total)
+                    if (read < 0) break
+                    total += read
+                }
+                if (total > limit) return null
+                String(buffer, 0, total, Charsets.UTF_8)
+            }
             c.disconnect()
             val root = JSONObject(body)
             val tag = root.optString("tag_name").takeIf { it.isNotBlank() }
@@ -65,7 +76,7 @@ object UpdateChecker {
                 val wanted = "tankfree-$version.apk"
                 var fallback: JSONObject? = null
                 for (i in 0 until assets.length()) {
-                    val a = assets.getJSONObject(i)
+                    val a = assets.optJSONObject(i) ?: continue
                     val name = a.optString("name")
                     if (name == wanted) {
                         fallback = a
@@ -132,7 +143,10 @@ object UpdateChecker {
     ): File {
         val url = release.apkUrl
             ?: throw IOException("A versão nova não trouxe APK para baixar.")
-        val name = release.apkName ?: "tankfree-${release.version}.apk"
+        val wantedName = "tankfree-${release.version}.apk"
+        val name = release.apkName
+            ?.takeIf { it == wantedName }
+            ?: wantedName
         val dir = File(ctx.cacheDir, "update").apply { mkdirs() }
         val partial = File(dir, "$name.part")
         val out = File(dir, name)
@@ -164,6 +178,9 @@ object UpdateChecker {
                     while (true) {
                         val read = input.read(buffer)
                         if (read < 0) break
+                        if (copied + read > 64L * 1024L * 1024L) {
+                            throw IOException("O download passou do tamanho esperado.")
+                        }
                         output.write(buffer, 0, read)
                         copied += read
                         val percent = if (total > 0) {
@@ -206,7 +223,7 @@ object UpdateChecker {
 
     fun checkedToday(ctx: Context): Boolean {
         val last = ctx.getSharedPreferences("tankfree", Context.MODE_PRIVATE)
-            .getLong(PREF_LAST_CHECK, 0L)
+            .safeLong(PREF_LAST_CHECK, 0L)
         return last > 0L && System.currentTimeMillis() - last < 24L * 60 * 60 * 1000
     }
 

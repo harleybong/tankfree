@@ -74,7 +74,11 @@ Ajustes é compacto: resumo curto com estado, pedal, firmware,
 detalhe recolhível com
 linhas curtas agrupadas por etapa, no máximo as últimas 200
 guardadas só neste aparelho, e botões para copiar e limpar,
-limpar apaga de verdade da tela e do aparelho. Firmware,
+limpar apaga de verdade da tela e do aparelho. Se o app cair,
+a queda Java ou Kotlin fica guardada neste aparelho com versão,
+hora, última etapa, etapas recentes e pilha completa, e na
+abertura seguinte dá para copiar o diagnóstico da queda ou
+limpar, também pelo diagnóstico dos Ajustes. Firmware,
 reparo e restauração de fábrica ficam fora sempre.
 
 Sem conta, sem nuvem e sem rastreador. A rede só é usada na
@@ -118,7 +122,7 @@ APK sem Gradle, padrão usado neste ambiente:
 
 ```sh
 ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-  ./scripts/build-apk-manual.sh 1.0.6 12
+  ./scripts/build-apk-manual.sh 1.0.7 13
 ```
 
 A chave de assinatura fica fora do repositório, em `.tools/` no

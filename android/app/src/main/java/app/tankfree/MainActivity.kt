@@ -150,6 +150,7 @@ class MainActivity : Activity() {
     // a tela Pedal.
     private val diagnosticLines = mutableListOf<String>()
     private var diagnosticOpen = false
+    private var crashDialogShown = false
 
     // Reconexão no último pedal: nome e endereço guardados só
     // neste aparelho, opção ligada por padrão nos Ajustes.
@@ -196,20 +197,25 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashCapture.install(this)
+        CrashCapture.breadcrumb("abertura da tela")
         val prefs = getSharedPreferences("tankfree", MODE_PRIVATE)
-        oled = prefs.getString("modo_escuro", "normal") == "oled"
-        languageChoice = prefs.getString("idioma", "sistema") ?: "sistema"
-        I18n.resolve(
-            languageChoice,
-            resources.configuration.locales[0].language,
-        )
-        autoReconnect = prefs.getBoolean("reconectar_automatico", true)
-        lastPedalName = prefs.getString("ultimo_pedal_nome", "") ?: ""
-        lastPedalAddress = prefs.getString("ultimo_pedal_endereco", "") ?: ""
-        lastWriteAt = prefs.getLong("ultima_gravacao", 0L)
-        lastReadMs = prefs.getLong("ultima_leitura_ms", 0L)
+        oled = prefs.safeString("modo_escuro", "normal") == "oled"
+        languageChoice = prefs.safeString("idioma", "sistema")
+            ?.takeIf { it in setOf("sistema", "pt", "en", "es") }
+            ?: "sistema"
+        I18n.resolve(languageChoice, systemLanguage())
+        autoReconnect = prefs.safeBoolean("reconectar_automatico", true)
+        lastPedalName = prefs.safeString("ultimo_pedal_nome", "")
+            ?.take(80) ?: ""
+        lastPedalAddress = prefs.safeString("ultimo_pedal_endereco", "")
+            ?.take(32) ?: ""
+        lastWriteAt = saneTimestamp(prefs.safeLong("ultima_gravacao", 0L))
+        lastReadMs = prefs.safeLong("ultima_leitura_ms", 0L)
+            .coerceIn(0L, 10L * 60L * 1000L)
         loadDiagnostic()
         loadLocalNames()
+        CrashCapture.breadcrumb("estado guardado carregado")
         ble = BleClient(
             this,
             onLog = { msg ->
@@ -231,6 +237,7 @@ class MainActivity : Activity() {
                 render()
             },
             onReady = { name, address ->
+                CrashCapture.breadcrumb("conexão pronta")
                 // Conectou: guarda como último pedal e lê sozinho,
                 // sem etapa manual de testar leitura.
                 reconnecting = false
@@ -241,6 +248,7 @@ class MainActivity : Activity() {
                 runFullRead(auto = true)
             },
             onDisconnected = {
+                CrashCapture.breadcrumb("conexão caiu")
                 // Queda com o app aberto: uma tentativa limitada
                 // de reconectar, se a opção estiver ligada.
                 identity = ""
@@ -273,7 +281,12 @@ class MainActivity : Activity() {
                     View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                     View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         }
+        CrashCapture.breadcrumb("desenho inicial")
         render()
+        CrashCapture.breadcrumb("tela inicial pronta")
+        window.decorView.postDelayed({
+            if (!destroying) showSavedCrashIfAny()
+        }, 350)
         maybeCheckUpdate()
         // Abrir o app reconecta no último pedal e lê sozinho,
         // sem passar por Ajustes e sem botão de testar leitura.
@@ -306,7 +319,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         destroying = true
-        ble.disconnect()
+        if (::ble.isInitialized) ble.disconnect()
         super.onDestroy()
     }
 
@@ -316,7 +329,7 @@ class MainActivity : Activity() {
         // interface de celular e a de tablet sem perder o estado.
         // Trocar o idioma do sistema também cai aqui, sem
         // recriar a tela nem derrubar a conexão.
-        I18n.resolve(languageChoice, newConfig.locales[0].language)
+        I18n.resolve(languageChoice, systemLanguage(newConfig))
         render()
     }
 
@@ -326,6 +339,22 @@ class MainActivity : Activity() {
 
     private fun veryWide(): Boolean =
         resources.configuration.screenWidthDp >= 900
+
+    private fun systemLanguage(
+        config: Configuration = resources.configuration,
+    ): String = try {
+        config.locales[0].language
+    } catch (_: Throwable) {
+        "pt"
+    }
+
+    private fun saneTimestamp(value: Long): Long {
+        val latest = System.currentTimeMillis() + 24L * 60L * 60L * 1000L
+        return if (value in 1..latest) value else 0L
+    }
+
+    private fun bleReady(): Boolean =
+        ::ble.isInitialized && ble.ready
 
     @Deprecated("voltar tratado aqui")
     override fun onBackPressed() {
@@ -391,7 +420,7 @@ class MainActivity : Activity() {
         bankPresets = preDemoBank
         bankWarning = preDemoBankWarning
         source = when {
-            before == Source.PEDAL && ble.ready -> Source.PEDAL
+            before == Source.PEDAL && bleReady() -> Source.PEDAL
             before == Source.PEDAL ->
                 if (loadLastRead()) Source.MEMORIA else Source.DESCONECTADO
             before != null -> before
@@ -411,14 +440,14 @@ class MainActivity : Activity() {
      */
     private fun loadLastRead(): Boolean {
         val prefs = getSharedPreferences("tankfree", MODE_PRIVATE)
-        val raw = prefs.getString("ultimo_preset_lido", null) ?: return false
+        val raw = prefs.safeString("ultimo_preset_lido", null) ?: return false
         return try {
             val item = JSONObject(raw)
             presetBytes = jsonBytes(item.getJSONArray("bytes"))
             originalBytes = presetBytes.copyOf()
-            presetName = item.optString("nome", "Preset do pedal")
+            presetName = item.optString("nome", "Preset do pedal").take(80)
             slotIndex = item.optInt("slot", 6).coerceIn(0, 35)
-            lastReadAt = item.optLong("quando", 0L)
+            lastReadAt = saneTimestamp(item.optLong("quando", 0L))
             true
         } catch (_: Exception) {
             false
@@ -496,6 +525,7 @@ class MainActivity : Activity() {
             return
         }
         permissionNeeded = false
+        CrashCapture.breadcrumb("conexão início")
         reconnecting = true
         if (!auto) dropRetryUsed = false
         val target = lastPedalAddress.ifBlank { null }
@@ -529,7 +559,13 @@ class MainActivity : Activity() {
     }
 
     private fun jsonBytes(arr: JSONArray): IntArray =
-        PresetGuard.normalize(IntArray(arr.length()) { arr.optInt(it, 0) })
+        // Nunca aloca pelo tamanho vindo de estado guardado ou
+        // arquivo: preset válido tem 21 bytes, o resto é lixo.
+        PresetGuard.normalize(
+            IntArray(21) { i ->
+                if (i < arr.length()) arr.optInt(i, 0) else 0
+            },
+        )
 
     private fun bytesJson(bytes: IntArray): JSONArray {
         val arr = JSONArray()
@@ -579,6 +615,8 @@ class MainActivity : Activity() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         override fun draw(canvas: Canvas) {
             val b = bounds
+            if (b.width() <= 0 || b.height() <= 0) return
+            try {
             if (oled) {
                 paint.shader = null
                 paint.color = Color.BLACK
@@ -588,7 +626,7 @@ class MainActivity : Activity() {
             paint.shader = RadialGradient(
                 b.width() / 2f,
                 0f,
-                maxOf(b.width(), b.height()) * 1.1f,
+                maxOf(1f, maxOf(b.width(), b.height()) * 1.1f),
                 intArrayOf(
                     Color.parseColor("#2A1214"),
                     Color.parseColor("#171114"),
@@ -598,6 +636,15 @@ class MainActivity : Activity() {
                 Shader.TileMode.CLAMP,
             )
             canvas.drawRect(b, paint)
+            } catch (_: Throwable) {
+                // Desenho de fundo nunca derruba a tela.
+                try {
+                    paint.shader = null
+                    paint.color = Color.BLACK
+                    canvas.drawRect(b, paint)
+                } catch (_: Throwable) {
+                }
+            }
         }
 
         override fun setAlpha(alpha: Int) {}
@@ -716,6 +763,20 @@ class MainActivity : Activity() {
                 addDiagnostic(msg)
             } catch (_: Throwable) {
             }
+        }
+    }
+
+    /** Diálogo assíncrono nunca cai com a tela saindo. */
+    private fun AlertDialog.Builder.showSafely(): AlertDialog? {
+        if (destroying || isFinishing || isDestroyed) return null
+        return try {
+            show()
+        } catch (e: Throwable) {
+            try {
+                addDiagnostic("Erro ao mostrar diálogo: ${e.message}")
+            } catch (_: Throwable) {
+            }
+            null
         }
     }
 
@@ -1172,12 +1233,12 @@ class MainActivity : Activity() {
 
     private fun loadLocalNames() {
         val raw = getSharedPreferences("tankfree", MODE_PRIVATE)
-            .getString("nomes_locais", null) ?: return
+            .safeString("nomes_locais", null) ?: return
         try {
             val obj = JSONObject(raw)
             for (key in obj.keys()) {
                 val slot = key.toIntOrNull() ?: continue
-                val nome = obj.optString(key, "").trim()
+                val nome = obj.optString(key, "").trim().take(80)
                 if (slot in 0..35 && nome.isNotBlank()) {
                     localNames[slot] = nome
                 }
@@ -1297,6 +1358,9 @@ class MainActivity : Activity() {
                 presetBytes = PresetGuard.normalize(presetBytes)
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        CrashCapture.breadcrumb(
+                            "arrasto do bloco ${block.title}",
+                        )
                         // Trava a rolagem da tela até soltar o
                         // botão, para diminuir não descer a página.
                         v.parent?.requestDisallowInterceptTouchEvent(true)
@@ -1339,6 +1403,9 @@ class MainActivity : Activity() {
                         true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        CrashCapture.breadcrumb(
+                            "soltar do bloco ${block.title}",
+                        )
                         v.parent?.requestDisallowInterceptTouchEvent(false)
                         draggingControl = false
                         if (event.actionMasked == MotionEvent.ACTION_UP &&
@@ -1430,6 +1497,9 @@ class MainActivity : Activity() {
                         if (limited != typed) {
                             safeToast("Valor limitado para $limited, faixa de $min a $max.")
                         }
+                        CrashCapture.breadcrumb(
+                            "valor digitado de $title",
+                        )
                         presetBytes = PresetGuard.normalize(presetBytes)
                         presetBytes[byteIndex] =
                             toByte(limited).coerceIn(0, 127)
@@ -1439,7 +1509,7 @@ class MainActivity : Activity() {
                     }
                 }
                 dialog.setNegativeButton(I18n.tr("Cancelar"), null)
-                dialog.show()
+                dialog.showSafely()
                 input.requestFocus()
             }
         } catch (e: Throwable) {
@@ -1456,15 +1526,18 @@ class MainActivity : Activity() {
     private fun sendLive(switchIndex: Int?) {
         if (source != Source.PEDAL || !ble.ready || writingPedal) return
         if (readingPedal) {
+            CrashCapture.breadcrumb("envio ao vivo aguardando leitura")
             // Preset atual já está na tela enquanto os 36 leem.
             // O ajuste fica local e vai ao pedal quando a
             // leitura fechar, sem disputar a fila Bluetooth.
             pendingLiveAfterRead = true
             return
         }
+        CrashCapture.breadcrumb("envio ao vivo início")
         presetBytes = PresetGuard.normalize(presetBytes)
         ble.writeLive(bytesToByteArray(presetBytes), switchIndex) { result ->
             result.onFailure { e ->
+                CrashCapture.breadcrumb("envio ao vivo falhou")
                 // Um aviso por vez: arrastar de novo com o pedal
                 // sem responder não empilha avisos na tela.
                 val now = System.currentTimeMillis()
@@ -1835,16 +1908,47 @@ class MainActivity : Activity() {
                 }
 
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {
-                    draggingControl = true
-                    seekBar?.parent?.requestDisallowInterceptTouchEvent(true)
+                    try {
+                        CrashCapture.breadcrumb(
+                            "arrasto do parâmetro $label",
+                        )
+                        draggingControl = true
+                        seekBar?.parent
+                            ?.requestDisallowInterceptTouchEvent(true)
+                    } catch (e: Throwable) {
+                        draggingControl = false
+                        addDiagnostic(
+                            "Erro ao ajustar $label: ${e.message}",
+                        )
+                    }
                 }
 
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                    seekBar?.parent?.requestDisallowInterceptTouchEvent(false)
-                    draggingControl = false
-                    renderPending = false
-                    sendLive(switchIndex = null)
-                    postRender()
+                    try {
+                        CrashCapture.breadcrumb(
+                            "soltar do parâmetro $label",
+                        )
+                        seekBar?.parent
+                            ?.requestDisallowInterceptTouchEvent(false)
+                        draggingControl = false
+                        renderPending = false
+                        sendLive(switchIndex = null)
+                        postRender()
+                    } catch (e: Throwable) {
+                        draggingControl = false
+                        try {
+                            seekBar?.parent
+                                ?.requestDisallowInterceptTouchEvent(false)
+                        } catch (_: Throwable) {
+                        }
+                        addDiagnostic(
+                            "Erro ao ajustar $label: ${e.message}",
+                        )
+                        safeToast(
+                            "Não consegui ajustar $label: ${e.message}",
+                        )
+                        postRender()
+                    }
                 }
             })
         }
@@ -1870,7 +1974,7 @@ class MainActivity : Activity() {
                 render()
             }
             .setNegativeButton(I18n.tr("Cancelar"), null)
-            .show()
+            .showSafely()
     }
 
     private fun chooseCab() {
@@ -1885,7 +1989,7 @@ class MainActivity : Activity() {
                 render()
             }
             .setNegativeButton(I18n.tr("Cancelar"), null)
-            .show()
+            .showSafely()
     }
 
     private fun ledRow(): View {
@@ -1998,7 +2102,7 @@ class MainActivity : Activity() {
                     doToggleBypass(true)
                 }
                 .setNegativeButton(I18n.tr("Voltar"), null)
-                .show()
+                .showSafely()
             return
         }
         doToggleBypass(!bypassOn)
@@ -2038,7 +2142,7 @@ class MainActivity : Activity() {
                             "mostra até onde foi."),
                     )
                     .setPositiveButton(I18n.tr("Entendi"), null)
-                    .show()
+                    .showSafely()
                 render()
             }
         }
@@ -2311,6 +2415,7 @@ class MainActivity : Activity() {
      * só na demonstração, sem fingir que o pedal trocou.
      */
     private fun selectSlot(i: Int, goPedal: Boolean = false) {
+        CrashCapture.breadcrumb("trocar de preset início")
         if (demo) {
             slotIndex = i
             presetName = if (i == 6) {
@@ -2349,7 +2454,7 @@ class MainActivity : Activity() {
                     doSelectSlot(i, goPedal)
                 }
                 .setNegativeButton(I18n.tr("Voltar"), null)
-                .show()
+                .showSafely()
             return
         }
         doSelectSlot(i, goPedal)
@@ -2357,12 +2462,14 @@ class MainActivity : Activity() {
 
     private fun doSelectSlot(i: Int, goPedal: Boolean) {
         if (writingPedal || readingPedal) return
+        CrashCapture.breadcrumb("troca de preset no pedal início")
         writingPedal = true
         bleState = "Trocando de preset"
         render()
         ble.selectPreset(i) { result ->
             writingPedal = false
             result.onSuccess { write ->
+                CrashCapture.breadcrumb("troca de preset pronta")
                 bypassOn = false
                 slotIndex = i
                 presetBytes = byteArrayToInts(write.currentPreset)
@@ -2378,6 +2485,7 @@ class MainActivity : Activity() {
                 ).show()
                 if (goPedal) goTab("Pedal") else render()
             }.onFailure { e ->
+                CrashCapture.breadcrumb("troca de preset falhou")
                 bleState = "Pedal conectado"
                 AlertDialog.Builder(this)
                     .setTitle(I18n.tr("Não consegui trocar de preset"))
@@ -2386,7 +2494,7 @@ class MainActivity : Activity() {
                             "em Ajustes mostra até onde foi."),
                     )
                     .setPositiveButton(I18n.tr("Entendi"), null)
-                    .show()
+                    .showSafely()
                 render()
             }
         }
@@ -2425,9 +2533,12 @@ class MainActivity : Activity() {
 
     private fun backupItems(): JSONArray {
         val raw = getSharedPreferences("tankfree", MODE_PRIVATE)
-            .getString("backups36", "[]") ?: "[]"
+            .safeString("backups36", "[]") ?: "[]"
         return try {
-            JSONArray(raw)
+            JSONArray(raw).sanitizedObjects(
+                maxItems = 20,
+                requiredStringField = "bank_hex",
+            )
         } catch (_: Exception) {
             JSONArray()
         }
@@ -2487,11 +2598,12 @@ class MainActivity : Activity() {
             .setTitle(I18n.tr(title))
             .setItems((labels).map { I18n.tr(it) }.toTypedArray()) { _, which -> action(which) }
             .setNegativeButton(I18n.tr("Cancelar"), null)
-            .show()
+            .showSafely()
     }
 
     /** Salvar o preset da tela, no slot atual ou em outro. */
     private fun saveFlow() {
+        CrashCapture.breadcrumb("salvar início")
         when (source) {
             Source.DEMO -> {
                 AlertDialog.Builder(this)
@@ -2502,7 +2614,7 @@ class MainActivity : Activity() {
                             "e gravar de verdade."),
                     )
                     .setPositiveButton(I18n.tr("Entendi"), null)
-                    .show()
+                    .showSafely()
                 return
             }
             Source.MEMORIA, Source.DESCONECTADO -> {
@@ -2541,7 +2653,7 @@ class MainActivity : Activity() {
                 }
             }
             .setNegativeButton(I18n.tr("Cancelar"), null)
-            .show()
+            .showSafely()
     }
 
     private fun confirmSave(slot: Int, bytes: IntArray, nome: String) {
@@ -2555,7 +2667,7 @@ class MainActivity : Activity() {
             )
             .setPositiveButton(I18n.tr("Gravar")) { _, _ -> doSave(slot, bytes) }
             .setNegativeButton(I18n.tr("Cancelar"), null)
-            .show()
+            .showSafely()
     }
 
     private fun doSave(slot: Int, bytes: IntArray) {
@@ -2568,16 +2680,18 @@ class MainActivity : Activity() {
                         "neste aparelho, então nada foi gravado no pedal."),
                 )
                 .setPositiveButton(I18n.tr("Entendi"), null)
-                .show()
+                .showSafely()
             return
         }
         val originalSlot = fullBank()?.get(slot)?.let { bytesToByteArray(it) }
+        CrashCapture.breadcrumb("gravação início")
         writingPedal = true
         bleState = "Gravando no pedal"
         render()
         ble.savePreset(slot, bytesToByteArray(bytes), originalSlot) { result ->
             writingPedal = false
             result.onSuccess { write ->
+                CrashCapture.breadcrumb("gravação pronta")
                 val bank = bankPresets?.toMutableList()
                 if (bank != null && slot in bank.indices) {
                     bank[slot] = bytes.copyOf()
@@ -2600,9 +2714,10 @@ class MainActivity : Activity() {
                             "gravação ficou na biblioteca."),
                     )
                     .setPositiveButton(I18n.tr("Beleza"), null)
-                    .show()
+                    .showSafely()
                 render()
             }.onFailure { e ->
+                CrashCapture.breadcrumb("gravação falhou")
                 bleState = "Pedal conectado"
                 AlertDialog.Builder(this)
                     .setTitle(I18n.tr("A gravação não fechou"))
@@ -2612,7 +2727,7 @@ class MainActivity : Activity() {
                             "O diagnóstico em Ajustes mostra até onde foi."),
                     )
                     .setPositiveButton(I18n.tr("Entendi"), null)
-                    .show()
+                    .showSafely()
                 render()
             }
         }
@@ -2677,7 +2792,7 @@ class MainActivity : Activity() {
                                     "36 bateu byte a byte."),
                             )
                             .setPositiveButton(I18n.tr("Beleza"), null)
-                            .show()
+                            .showSafely()
                         goTab("Pedal")
                     }.onFailure { e ->
                         bleState = "Pedal conectado"
@@ -2689,22 +2804,24 @@ class MainActivity : Activity() {
                                     "biblioteca para restaurar."),
                             )
                             .setPositiveButton(I18n.tr("Entendi"), null)
-                            .show()
+                            .showSafely()
                         render()
                     }
                 }
             }
             .setNegativeButton(I18n.tr("Cancelar"), null)
-            .show()
+            .showSafely()
     }
 
     /** Presets de uma imagem de 758 bytes, validados no núcleo. */
     private fun presetsFromBankHex(bankHex: String): List<IntArray>? {
+        if (bankHex.length != 1516) return null
         val out = RustCore.command(
             JSONObject().put("cmd", "decode_bank").put("hex", bankHex),
         )
         if (!out.optBoolean("ok")) return null
-        val arr = out.getJSONArray("presets")
+        val arr = out.optJSONArray("presets") ?: return null
+        if (arr.length() != 36) return null
         return List(arr.length()) { i ->
             jsonBytes(arr.getJSONObject(i).getJSONArray("bytes"))
         }
@@ -2861,7 +2978,7 @@ class MainActivity : Activity() {
                 }
             }
             .setNegativeButton(I18n.tr("Cancelar"), null)
-            .show()
+            .showSafely()
     }
 
     private fun renameLocal(i: Int) {
@@ -2890,7 +3007,7 @@ class MainActivity : Activity() {
                 render()
             }
             .setNegativeButton(I18n.tr("Cancelar"), null)
-            .show()
+            .showSafely()
     }
 
     /**
@@ -2900,6 +3017,13 @@ class MainActivity : Activity() {
      * final. Os nomes locais acompanham o preset.
      */
     private fun swapOrCopy(from: Int, to: Int, swap: Boolean) {
+        CrashCapture.breadcrumb(
+            if (swap) {
+                "trocar presets de lugar início"
+            } else {
+                "copiar preset início"
+            },
+        )
         if (!canWriteNow()) return
         val bank = fullBank() ?: return
         val title = if (swap) {
@@ -3008,20 +3132,23 @@ class MainActivity : Activity() {
                                     "antes continua na biblioteca."),
                             )
                             .setPositiveButton(I18n.tr("Entendi"), null)
-                            .show()
+                            .showSafely()
                         render()
                     }
                 }
             }
             .setNegativeButton(I18n.tr("Cancelar"), null)
-            .show()
+            .showSafely()
     }
 
     private fun libraryItems(): JSONArray {
         val raw = getSharedPreferences("tankfree", MODE_PRIVATE)
-            .getString("biblioteca", "[]") ?: "[]"
+            .safeString("biblioteca", "[]") ?: "[]"
         return try {
-            JSONArray(raw)
+            JSONArray(raw).sanitizedObjects(
+                maxItems = 500,
+                requiredArrayField = "bytes",
+            )
         } catch (_: Exception) {
             JSONArray()
         }
@@ -3058,24 +3185,24 @@ class MainActivity : Activity() {
                 setPadding(dp(14), dp(12), dp(14), dp(12))
             }
             row.addView(
-                text(item.optString("nome", "Preset"), 15f, paper, bold = true),
+                text(item.optString("nome", "Preset").take(80), 15f, paper, bold = true),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
             row.addView(smallButton("Abrir") {
                 presetBytes = jsonBytes(item.getJSONArray("bytes"))
                 originalBytes = presetBytes.copyOf()
-                presetName = item.optString("nome", "Preset")
+                presetName = item.optString("nome", "Preset").take(80)
                 source = Source.BIBLIOTECA
                 goTab("Pedal")
             })
             row.addView(smallButton("Gravar no pedal") {
                 saveLibraryItemToPedal(
-                    item.optString("nome", "Preset"),
+                    item.optString("nome", "Preset").take(80),
                     jsonBytes(item.getJSONArray("bytes")),
                 )
             })
             row.addView(smallButton("Exportar") {
-                val nome = item.optString("nome", "Preset")
+                val nome = item.optString("nome", "Preset").take(80)
                 val bytes = jsonBytes(item.getJSONArray("bytes"))
                 AlertDialog.Builder(this)
                     .setTitle(I18n.tr("Exportar \"$nome\""))
@@ -3092,7 +3219,7 @@ class MainActivity : Activity() {
                         }
                     }
                     .setNegativeButton(I18n.tr("Cancelar"), null)
-                    .show()
+                    .showSafely()
             })
             val lp = GridLayout.LayoutParams().apply {
                 width = 0
@@ -3120,7 +3247,7 @@ class MainActivity : Activity() {
             )
             for (i in 0 until backups.length()) {
                 val backup = backups.getJSONObject(i)
-                val nome = backup.optString("nome", "Backup dos 36")
+                val nome = backup.optString("nome", "Backup dos 36").take(120)
                 val bankHex = backup.optString("bank_hex", "")
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -3188,7 +3315,7 @@ class MainActivity : Activity() {
                     render()
                 }
                 .setNegativeButton(I18n.tr("Cancelar"), null)
-                .show()
+                .showSafely()
             },
             LinearLayout.LayoutParams(
                 if (wide()) 0 else ViewGroup.LayoutParams.MATCH_PARENT,
@@ -3407,13 +3534,14 @@ class MainActivity : Activity() {
 
     private fun loadDiagnostic() {
         val raw = getSharedPreferences("tankfree", MODE_PRIVATE)
-            .getString("diagnostico_linhas", null) ?: return
+            .safeString("diagnostico_linhas", null) ?: return
         try {
             val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                diagnosticLines.add(arr.getString(i))
+            val start = maxOf(0, arr.length() - 200)
+            for (i in start until arr.length()) {
+                val line = arr.optString(i, "").trim().take(240)
+                if (line.isNotBlank()) diagnosticLines.add(line)
             }
-            while (diagnosticLines.size > 200) diagnosticLines.removeAt(0)
         } catch (_: Exception) {
             diagnosticLines.clear()
         }
@@ -3611,6 +3739,87 @@ class MainActivity : Activity() {
         return out.toString().trim()
     }
 
+    private fun copySavedCrash() {
+        val saved = CrashCapture.saved(this)
+        if (saved == null) {
+            safeToast("Nenhum diagnóstico de queda guardado.")
+            return
+        }
+        try {
+            val clipboard = getSystemService(
+                Context.CLIPBOARD_SERVICE,
+            ) as ClipboardManager
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText(
+                    I18n.tr("TankFree diagnóstico da queda"),
+                    saved.report,
+                ),
+            )
+            safeToast("Diagnóstico da queda copiado.", long = false)
+        } catch (e: Throwable) {
+            addDiagnostic("Erro ao copiar a queda: ${e.message}")
+            safeToast("Não consegui copiar o diagnóstico da queda.")
+        }
+    }
+
+    private fun clearSavedCrash(renderAfter: Boolean = true) {
+        val ok = CrashCapture.clear(this)
+        safeToast(
+            if (ok) {
+                "Diagnóstico da queda limpo."
+            } else {
+                "Não consegui limpar todo o diagnóstico da queda."
+            },
+            long = false,
+        )
+        if (renderAfter && !destroying) render()
+    }
+
+    private fun showSavedCrashIfAny() {
+        if (crashDialogShown || destroying || isFinishing || isDestroyed) {
+            return
+        }
+        val saved = CrashCapture.saved(this) ?: return
+        crashDialogShown = true
+        val whenText = if (saved.atMillis > 0L) {
+            SimpleDateFormat(
+                I18n.dateTimePattern(withSeconds = true),
+                I18n.locale(),
+            ).format(Date(saved.atMillis))
+        } else {
+            I18n.tr("hora não registrada")
+        }
+        val message = listOf(
+            I18n.tr(
+                "Guardei o diagnóstico da queda neste aparelho, com " +
+                    "versão, hora, última etapa e pilha completa. " +
+                    "Copie e envie para eu corrigir pela causa real, " +
+                    "sem chute.",
+            ),
+            I18n.tr("Versão da queda: ${saved.version.ifBlank { "não registrada" }}"),
+            I18n.tr("Hora da queda: $whenText"),
+            I18n.tr(
+                "Última etapa: " +
+                    I18n.tr(saved.stage.ifBlank { "não registrada" }),
+            ),
+        ).joinToString("\n\n")
+        try {
+            AlertDialog.Builder(this)
+                .setTitle(I18n.tr("O TankFree caiu na última vez"))
+                .setMessage(message)
+                .setPositiveButton(
+                    I18n.tr("Copiar diagnóstico da queda"),
+                ) { _, _ -> copySavedCrash() }
+                .setNeutralButton(
+                    I18n.tr("Limpar diagnóstico da queda"),
+                ) { _, _ -> clearSavedCrash(renderAfter = false) }
+                .setNegativeButton(I18n.tr("Fechar"), null)
+                .showSafely()
+        } catch (e: Throwable) {
+            addDiagnostic("Erro ao mostrar a queda guardada: ${e.message}")
+        }
+    }
+
     private fun diagnosticSection(column: LinearLayout) {
         column.addView(
             text("Diagnóstico", 16f, redSoft, bold = true)
@@ -3626,6 +3835,57 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { setMargins(0, dp(8), 0, dp(8)) },
         )
+        if (CrashCapture.hasSaved(this)) {
+            column.addView(
+                text(
+                    "Há um diagnóstico de queda guardado neste aparelho.",
+                    13f,
+                    redPale,
+                    bold = true,
+                ).apply {
+                    background = rounded(
+                        blockBg,
+                        16,
+                        Color.argb(115, 230, 57, 70),
+                    )
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, 0, 0, dp(8)) },
+            )
+            val crashRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            crashRow.addView(
+                smallButton("Copiar diagnóstico da queda") {
+                    copySavedCrash()
+                },
+                LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f,
+                ).apply { setMargins(0, 0, dp(5), 0) },
+            )
+            crashRow.addView(
+                smallButton("Limpar diagnóstico da queda") {
+                    clearSavedCrash()
+                },
+                LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f,
+                ).apply { setMargins(dp(5), 0, 0, 0) },
+            )
+            column.addView(
+                crashRow,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, 0, 0, dp(8)) },
+            )
+        }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
@@ -3685,7 +3945,7 @@ class MainActivity : Activity() {
                             render()
                         }
                         .setNegativeButton(I18n.tr("Cancelar"), null)
-                        .show()
+                        .showSafely()
                 }
             },
             LinearLayout.LayoutParams(
@@ -3847,7 +4107,7 @@ class MainActivity : Activity() {
                             .apply()
                         I18n.resolve(
                             value,
-                            resources.configuration.locales[0].language,
+                            systemLanguage(),
                         )
                         render()
                     }
@@ -4038,6 +4298,7 @@ class MainActivity : Activity() {
             }
             return
         }
+        CrashCapture.breadcrumb("leitura início")
         readingPedal = true
         bleState = "Lendo preset atual"
         render()
@@ -4048,6 +4309,7 @@ class MainActivity : Activity() {
             // firmware 96 sem responder.
             checkImage = !auto,
             onCurrent = { current ->
+                CrashCapture.breadcrumb("leitura do preset atual pronta")
                 // Preset atual na tela assim que lê, sem esperar
                 // os 36. A grade continua como estava até fechar.
                 identity = current.identity
@@ -4079,6 +4341,7 @@ class MainActivity : Activity() {
             },
         ) { result ->
             result.onSuccess { read ->
+                CrashCapture.breadcrumb("leitura completa")
                 readingPedal = false
                 if (read.elapsedMs > 0L) {
                     lastReadMs = read.elapsedMs
@@ -4190,7 +4453,7 @@ class MainActivity : Activity() {
                                 "de onde parou."),
                         )
                         .setPositiveButton(I18n.tr("Entendi"), null)
-                        .show()
+                        .showSafely()
                     render()
                 } else {
                     Toast.makeText(
@@ -4202,6 +4465,7 @@ class MainActivity : Activity() {
                     goTab("Pedal")
                 }
             }.onFailure { e ->
+                CrashCapture.breadcrumb("leitura falhou")
                 readingPedal = false
                 pendingLiveAfterRead = false
                 pendingLedAfterRead = false
@@ -4222,7 +4486,7 @@ class MainActivity : Activity() {
                             "O diagnóstico em Ajustes mostra até onde foi."),
                     )
                     .setPositiveButton(I18n.tr("Entendi"), null)
-                    .show()
+                    .showSafely()
                 render()
             }
         }
@@ -4273,6 +4537,10 @@ class MainActivity : Activity() {
     }
 
     private fun exportBankHex(nome: String, bankHex: String) {
+        if (bankHex.length != 1516) {
+            Toast.makeText(this, I18n.tr("Arquivo dos 36 inválido."), Toast.LENGTH_LONG).show()
+            return
+        }
         val bytes = try {
             ByteArray(bankHex.length / 2) {
                 bankHex.substring(it * 2, it * 2 + 2).toInt(16).toByte()
@@ -4407,7 +4675,7 @@ class MainActivity : Activity() {
                 restoreBankFlow(nome, presets)
             }
             .setNegativeButton(I18n.tr("Só guardar"), null)
-            .show()
+            .showSafely()
     }
 
     @Deprecated("resultado dos seletores")
@@ -4420,7 +4688,26 @@ class MainActivity : Activity() {
             reqImport -> {
                 try {
                     val raw = contentResolver.openInputStream(uri)
-                        ?.use { it.readBytes() }
+                        ?.use { input ->
+                            val limit = 256 * 1024
+                            val buffer = ByteArray(limit + 1)
+                            var total = 0
+                            while (total <= limit) {
+                                val read = input.read(
+                                    buffer,
+                                    total,
+                                    buffer.size - total,
+                                )
+                                if (read < 0) break
+                                total += read
+                            }
+                            if (total > limit) {
+                                throw IllegalStateException(
+                                    "arquivo grande demais para preset",
+                                )
+                            }
+                            buffer.copyOf(total)
+                        }
                         ?: throw IllegalStateException("arquivo vazio")
                     if (raw.size == 758 &&
                         (raw[0].toInt() and 0xFF) == 0xA5 &&
@@ -4475,7 +4762,7 @@ class MainActivity : Activity() {
                     if (!out.optBoolean("ok")) {
                         throw IllegalStateException(out.optString("error"))
                     }
-                    val nome = out.optString("nome", "Preset importado")
+                    val nome = out.optString("nome", "Preset importado").take(80)
                     val bytes = jsonBytes(
                         out.getJSONObject("preset").getJSONArray("bytes"),
                     )
@@ -4556,7 +4843,7 @@ class MainActivity : Activity() {
                 null
             }
             runOnUiThread {
-                if (destroying) return@runOnUiThread
+                if (destroying || isFinishing || isDestroyed) return@runOnUiThread
                 when {
                     release == null -> {
                         if (manual) {
@@ -4572,7 +4859,7 @@ class MainActivity : Activity() {
                                     checkUpdate(manual = true)
                                 }
                                 .setNegativeButton(I18n.tr("Fechar"), null)
-                                .show()
+                                .showSafely()
                         }
                     }
                     UpdateChecker.isNewer(BuildConfig.VERSION_NAME, release.version) -> {
@@ -4592,7 +4879,7 @@ class MainActivity : Activity() {
                                 downloadAndInstall(release)
                             }
                             .setNegativeButton(I18n.tr("Depois"), null)
-                            .show()
+                            .showSafely()
                     }
                     manual -> Toast.makeText(
                         this,
@@ -4616,7 +4903,7 @@ class MainActivity : Activity() {
                     checkUpdate(manual = true)
                 }
                 .setNegativeButton(I18n.tr("Fechar"), null)
-                .show()
+                .showSafely()
             return
         }
         val bar = ProgressBar(
@@ -4637,7 +4924,7 @@ class MainActivity : Activity() {
             .setTitle(I18n.tr("Atualização"))
             .setView(box)
             .setCancelable(false)
-            .show()
+            .showSafely()
         Thread {
             try {
                 val file = UpdateChecker.downloadApk(this, release) { percent ->
@@ -4655,13 +4942,13 @@ class MainActivity : Activity() {
                     }
                 }
                 runOnUiThread {
-                    try { dialog.dismiss() } catch (_: Throwable) {}
-                    if (!destroying) installDownloaded(release, file)
+                    try { dialog?.dismiss() } catch (_: Throwable) {}
+                    if (!destroying && !isFinishing && !isDestroyed) installDownloaded(release, file)
                 }
             } catch (e: Throwable) {
                 runOnUiThread {
-                    try { dialog.dismiss() } catch (_: Throwable) {}
-                    if (destroying) return@runOnUiThread
+                    try { dialog?.dismiss() } catch (_: Throwable) {}
+                    if (destroying || isFinishing || isDestroyed) return@runOnUiThread
                     AlertDialog.Builder(this)
                         .setTitle(I18n.tr("O download falhou"))
                         .setMessage(
@@ -4673,7 +4960,7 @@ class MainActivity : Activity() {
                             downloadAndInstall(release)
                         }
                         .setNegativeButton(I18n.tr("Fechar"), null)
-                        .show()
+                        .showSafely()
                 }
             }
         }.start()
@@ -4703,7 +4990,7 @@ class MainActivity : Activity() {
                     installDownloaded(release, file)
                 }
                 .setNegativeButton(I18n.tr("Fechar"), null)
-                .show()
+                .showSafely()
         }
     }
 }
