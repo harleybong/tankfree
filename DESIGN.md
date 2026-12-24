@@ -1,6 +1,6 @@
 ---
 app: Tonka
-versao: 2.0.2
+versao: 2.0.3
 padrao_inicial: palco-limpo-claro
 interfaces:
   palco-limpo:
@@ -96,3 +96,16 @@ discreto e a memória do último preset lido com conectar e
 editar cópia, porque a função não pode sumir. Os parâmetros
 retráteis da Focada mostram os parâmetros reais completos do
 preset, não os três por bloco da prévia, que eram ilustração.
+
+## Rodinha, bypass e toque duplo, 2.0.3
+
+Pedido dele no teste da 2.0.2, nas duas interfaces. Rodinha
+com precisão por tipo de bloco: amp e cab uma posição por
+movimento controlado, marcas de detente no arco, clique tátil
+e menos e mais discretos; Mod e Reverb devagar com detente ao
+trocar de tipo; contínuos suaves sem pulo; ajuste fino
+afastando o dedo sem salto ao entrar. Bypass na tela
+principal, conectado ou na demonstração, chave e estado
+sempre visíveis, nunca dentro de parâmetros. Toque duplo num
+bloco liga e desliga a modificação, Gate, Amp, Cab, Mod,
+Delay e Reverb; na Focada o toque simples continua focando.

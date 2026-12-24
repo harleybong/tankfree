@@ -1,11 +1,8 @@
 package app.tankfree
 
-import kotlin.math.abs
-import kotlin.math.round
-
 /**
- * Invariantes do preset e da conta do botão giratório, sem
- * Android para testar fora do aparelho.
+ * Invariantes do preset, sem Android para testar fora do
+ * aparelho. A conta do botão giratório mora em KnobGesture.
  *
  * O preset na tela é sempre um registro de 21 bytes com valores
  * de 0 a 255, venha ele do pedal, da biblioteca, de arquivo ou
@@ -31,35 +28,4 @@ object PresetGuard {
     fun typedZone(raw: Int): Int = (raw.coerceIn(0, 127) / 44).coerceIn(0, 2)
 
     fun typedPosition(raw: Int): Int = raw.coerceIn(0, 127) % 44
-
-    /**
-     * Conta do arrasto do botão giratório. Coordenada inválida,
-     * passo inválido ou valor inicial fora da faixa viram ajuste
-     * zero ou valor limitado, nunca exceção nem salto absurdo.
-     */
-    fun knobNext(
-        startValue: Int,
-        startX: Float,
-        startY: Float,
-        x: Float,
-        y: Float,
-        fineDistancePx: Float,
-        normalStepPx: Float,
-        fineStepPx: Float,
-        max: Int,
-    ): Int {
-        val limit = max.coerceAtLeast(0)
-        val start = startValue.coerceIn(0, limit)
-        if (!startX.isFinite() || !startY.isFinite() ||
-            !x.isFinite() || !y.isFinite()
-        ) {
-            return start
-        }
-        val fine = abs(x - startX) > fineDistancePx.coerceAtLeast(1f)
-        val step = (if (fine) fineStepPx else normalStepPx)
-            .takeIf { it.isFinite() && it > 0f } ?: return start
-        val delta = round((startY - y) / step).toInt()
-        return (start.toLong() + delta.toLong())
-            .coerceIn(0L, limit.toLong()).toInt()
-    }
 }

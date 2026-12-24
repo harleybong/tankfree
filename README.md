@@ -140,7 +140,7 @@ APK sem Gradle, padrão usado neste ambiente:
 
 ```sh
 ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-  ./scripts/build-apk-manual.sh 2.0.2 16
+  ./scripts/build-apk-manual.sh 2.0.3 17
 ```
 
 A chave de assinatura fica fora do repositório, em `.tools/` no

@@ -25,6 +25,7 @@ import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -236,6 +237,13 @@ class MainActivity : Activity() {
     private var writingPedal = false
     private var bypassOn = false
     private var loopbackOn: Boolean? = null
+
+    // Toque duplo num bloco liga e desliga a modificação, nas
+    // duas interfaces. Gate e Cab desligam zerando o valor, e o
+    // último valor diferente de zero fica guardado para voltar.
+    private val blockDoubleTap = DoubleTapTracker()
+    private var lastGateValue = 15
+    private var lastCabValue = 1
 
     // Nomes locais dos presets, bônus nosso guardado só neste
     // aparelho, por slot. O pedal não guarda nome nenhum.
@@ -909,6 +917,7 @@ class MainActivity : Activity() {
     private inner class KnobView(
         var fraction: Float,
         private val sizeDp: Int = 52,
+        private val detents: Int = 0,
     ) : View(this) {
         private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -933,12 +942,29 @@ class MainActivity : Activity() {
 
         override fun onDraw(canvas: Canvas) {
             val c = width / 2f
-            val r = c - dp(6)
+            val r = c - dp(if (detents > 1) 11 else 6)
             val rect = RectF(c - r, c - r, c + r, c + r)
             arc.color = pal.line
             canvas.drawArc(rect, 135f, 270f, false, arc)
             arc.color = red
             canvas.drawArc(rect, 135f, 270f * fraction.coerceIn(0f, 1f), false, arc)
+            // Detentes visíveis nos seletores discretos, amp e
+            // cab: cada posição tem a sua marca no arco.
+            if (detents > 1) {
+                mark.color = pal.faint
+                for (i in 0 until detents) {
+                    val a = Math.toRadians(
+                        (135f + 270f * i / (detents - 1)).toDouble(),
+                    )
+                    canvas.drawLine(
+                        c + (Math.cos(a) * (r + dp(3))).toFloat(),
+                        c + (Math.sin(a) * (r + dp(3))).toFloat(),
+                        c + (Math.cos(a) * (r + dp(6))).toFloat(),
+                        c + (Math.sin(a) * (r + dp(6))).toFloat(),
+                        mark,
+                    )
+                }
+            }
             body.color = pal.card2
             canvas.drawCircle(c, c, r - dp(7), body)
             ring.color = pal.line
@@ -1953,9 +1979,176 @@ class MainActivity : Activity() {
         )
     }
 
+    /** Seletor discreto de posições: amp 1 a 9 e cab 0 a 8. */
+    private fun isDiscrete(block: Block): Boolean =
+        block.byteIndex == 5 || block.byteIndex == 17
+
+    /** Bloco com tipo em zonas: Mod e Reverb, 44 por tipo. */
+    private fun isTyped(block: Block): Boolean =
+        block.byteIndex == 11 || block.byteIndex == 15
+
+    /**
+     * Estado ligado de cada bloco. Amp, Mod, Delay e Reverb têm
+     * chave própria. Gate e Cab desligam com valor zero.
+     */
+    private fun blockOn(block: Block): Boolean {
+        val b = PresetGuard.normalize(presetBytes)
+        return when {
+            block.switchIndex != null -> b[block.switchIndex] != 0
+            block.byteIndex == 4 -> b[4] != 0
+            block.byteIndex == 17 -> b[17] != 0
+            else -> true
+        }
+    }
+
+    private fun blockToggleLabel(block: Block): String {
+        val name = when (block.title) {
+            "GATE" -> "Gate"
+            "AMP" -> "Amp"
+            "CAB IR" -> "Cab IR"
+            "MOD" -> "Mod"
+            "DELAY" -> "Delay"
+            else -> "Reverb"
+        }
+        return if (blockOn(block)) {
+            "$name ligado. Toque duplo para desligar."
+        } else {
+            "$name desligado. Toque duplo para ligar."
+        }
+    }
+
+    /**
+     * Liga e desliga a modificação do bloco, caminho principal
+     * do toque duplo nas duas interfaces. A chave continua
+     * existindo onde já estava. Gate e Cab guardam o último
+     * valor para voltar igual ao religar.
+     */
+    private fun toggleBlock(block: Block) {
+        if (source == Source.MEMORIA ||
+            source == Source.DESCONECTADO
+        ) {
+            return
+        }
+        presetBytes = PresetGuard.normalize(presetBytes)
+        when {
+            block.switchIndex != null -> {
+                val i = block.switchIndex
+                presetBytes[i] = if (presetBytes[i] == 0) 1 else 0
+                sendLive(switchIndex = i)
+            }
+            block.byteIndex == 4 -> {
+                if (presetBytes[4] != 0) {
+                    lastGateValue = presetBytes[4]
+                    presetBytes[4] = 0
+                } else {
+                    presetBytes[4] = lastGateValue.coerceIn(1, 127)
+                }
+                sendLive(switchIndex = null)
+            }
+            block.byteIndex == 17 -> {
+                if (presetBytes[17] != 0) {
+                    lastCabValue = presetBytes[17]
+                    presetBytes[17] = 0
+                } else {
+                    presetBytes[17] = lastCabValue.coerceIn(1, 8)
+                }
+                sendLive(switchIndex = null)
+            }
+            else -> return
+        }
+        CrashCapture.breadcrumb("toque duplo no bloco ${block.title}")
+        postRender()
+    }
+
+    /**
+     * Gesto da rodinha com precisão por tipo de bloco. Discreto
+     * pede arrasto controlado por posição, com histerese. Tipo
+     * em zonas anda devagar para parar no tipo certo. Contínuo
+     * de 0 a 127 segue suave, sem pulo. Afastar o dedo para o
+     * lado vira ajuste fino em todos, sem salto ao trocar.
+     */
+    private fun knobGestureFor(
+        block: Block,
+        startX: Float,
+        startY: Float,
+    ): KnobGesture {
+        val start = PresetGuard.normalize(presetBytes)[block.byteIndex]
+            .coerceIn(0, block.max)
+        return when {
+            isDiscrete(block) -> KnobGesture(
+                start, block.max,
+                stepPx = dp(30).toFloat(),
+                fineStepPx = dp(58).toFloat(),
+                fineDistancePx = dp(64).toFloat(),
+                hysteresisPx = dp(12).toFloat(),
+                startX, startY,
+            )
+            isTyped(block) -> KnobGesture(
+                start, block.max,
+                stepPx = dp(6).toFloat(),
+                fineStepPx = dp(16).toFloat(),
+                fineDistancePx = dp(64).toFloat(),
+                hysteresisPx = dp(3).toFloat(),
+                startX, startY,
+            )
+            else -> KnobGesture(
+                start, block.max,
+                stepPx = dp(2).toFloat() + 0.5f,
+                fineStepPx = dp(9).toFloat(),
+                fineDistancePx = dp(64).toFloat(),
+                hysteresisPx = dp(1).toFloat(),
+                startX, startY,
+            )
+        }
+    }
+
+    /** Detente tátil e visual ao passar de posição ou de tipo. */
+    private fun detentTick(view: View, knob: KnobView) {
+        try {
+            view.performHapticFeedback(
+                HapticFeedbackConstants.CLOCK_TICK,
+            )
+        } catch (_: Throwable) {
+        }
+        knob.animate().cancel()
+        knob.scaleX = 1.04f
+        knob.scaleY = 1.04f
+        knob.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
+    }
+
+    /** Botões menos e mais discretos, um passo por toque. */
+    private fun stepButton(label: String, desc: String, action: () -> Unit): View =
+        text(label, 20f, muted, bold = true).apply {
+            gravity = Gravity.CENTER
+            minimumWidth = dp(48)
+            minimumHeight = dp(48)
+            contentDescription = I18n.tr(desc)
+            setOnClickListener { action() }
+        }
+
+    private fun stepBlock(block: Block, delta: Int) {
+        if (source == Source.MEMORIA ||
+            source == Source.DESCONECTADO
+        ) {
+            return
+        }
+        presetBytes = PresetGuard.normalize(presetBytes)
+        val next = KnobGesture.stepped(
+            presetBytes[block.byteIndex].coerceIn(0, block.max),
+            delta,
+            block.max,
+        )
+        if (next == presetBytes[block.byteIndex]) return
+        presetBytes[block.byteIndex] = next
+        if (block.byteIndex == 5) presetBytes[0] = 1
+        if (block.byteIndex == 4 && next != 0) lastGateValue = next
+        if (block.byteIndex == 17 && next != 0) lastCabValue = next
+        sendLive(switchIndex = null)
+        postRender()
+    }
+
     private fun blockView(block: Block): View {
-        val off = block.switchIndex != null &&
-            PresetGuard.normalize(presetBytes)[block.switchIndex] == 0
+        val off = !blockOn(block)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -1966,6 +2159,7 @@ class MainActivity : Activity() {
                 setPadding(dp(6), dp(18), dp(6), dp(14))
             }
             alpha = if (off) 0.45f else 1f
+            contentDescription = I18n.tr(blockToggleLabel(block))
         }
         box.addView(text(block.title, 12f, muted, bold = true, spacing = 0.09f))
         val labelView = text(block.label, 11.5f, pal.faint).apply {
@@ -1985,8 +2179,27 @@ class MainActivity : Activity() {
             }
         }
         box.addView(labelView)
-        val knob = KnobView(block.fraction, if (wide()) 100 else 84)
+        val knob = KnobView(
+            block.fraction,
+            if (wide()) 100 else 84,
+            detents = if (isDiscrete(block)) block.max + 1 else 0,
+        )
         box.addView(knob)
+        if (isDiscrete(block)) {
+            // Menos e mais discretos nos seletores de posição,
+            // um passo por toque, sem encher a tela.
+            val steps = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            steps.addView(stepButton("−", "Diminuir ${block.title}") {
+                stepBlock(block, -1)
+            })
+            steps.addView(stepButton("+", "Aumentar ${block.title}") {
+                stepBlock(block, 1)
+            })
+            box.addView(steps)
+        }
         if (block.switchIndex != null) {
             val switchIndex = block.switchIndex
             val isOn = PresetGuard.normalize(presetBytes)[switchIndex] != 0
@@ -2018,6 +2231,10 @@ class MainActivity : Activity() {
         var startY = 0f
         var startValue = 0
         var moved = false
+        var gesture: KnobGesture? = null
+        var lastZone = PresetGuard.typedZone(
+            PresetGuard.normalize(presetBytes)[block.byteIndex],
+        )
         box.setOnTouchListener { v, event ->
             if (source == Source.MEMORIA || source == Source.DESCONECTADO) {
                 return@setOnTouchListener false
@@ -2038,22 +2255,34 @@ class MainActivity : Activity() {
                         startValue = presetBytes[block.byteIndex]
                             .coerceIn(0, block.max)
                         moved = false
+                        gesture = knobGestureFor(block, startX, startY)
+                        lastZone = PresetGuard.typedZone(startValue)
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        // Vertical muda o valor, para cima sobe e
-                        // para baixo desce na mesma sensibilidade.
-                        // Afastar o dedo para o lado vira ajuste
-                        // fino. A conta é limitada e testada fora
-                        // do aparelho, coordenada inválida não
-                        // vira salto nem exceção.
-                        val next = PresetGuard.knobNext(
-                            startValue, startX, startY,
-                            event.x, event.y,
-                            dp(72).toFloat(), dp(2).toFloat(),
-                            dp(8).toFloat(), block.max,
-                        )
+                        // Vertical muda o valor com a conta
+                        // incremental de KnobGesture: passo por
+                        // tipo de bloco, histerese na inversão e
+                        // ajuste fino afastando para o lado sem
+                        // salto. Tremida não muda posição.
+                        if (kotlin.math.abs(event.x - startX) > dp(12) ||
+                            kotlin.math.abs(event.y - startY) > dp(12)
+                        ) {
+                            moved = true
+                        }
+                        val g = gesture ?: knobGestureFor(
+                            block, startX, startY,
+                        ).also { gesture = it }
+                        val next = g.onMove(event.x, event.y)
                         if (next != startValue) moved = true
+                        if (g.lastSteps != 0 &&
+                            (isDiscrete(block) ||
+                                (isTyped(block) &&
+                                    PresetGuard.typedZone(next) != lastZone))
+                        ) {
+                            detentTick(v, knob)
+                        }
+                        lastZone = PresetGuard.typedZone(next)
                         if (next != presetBytes[block.byteIndex]) {
                             presetBytes[block.byteIndex] = next
                             // Atualiza só este bloco no arrasto.
@@ -2076,26 +2305,44 @@ class MainActivity : Activity() {
                         )
                         v.parent?.requestDisallowInterceptTouchEvent(false)
                         draggingControl = false
+                        var toggled = false
                         if (event.actionMasked == MotionEvent.ACTION_UP &&
-                            !moved && block.switchIndex != null
+                            !moved
                         ) {
-                            val i = block.switchIndex
-                            presetBytes[i] =
-                                if (presetBytes[i] == 0) 1 else 0
-                            sendLive(switchIndex = i)
+                            // Toque simples não faz nada aqui. O
+                            // segundo toque rápido no mesmo bloco
+                            // liga e desliga a modificação, sem
+                            // precisar da chave.
+                            if (blockDoubleTap.tap(
+                                    block.byteIndex,
+                                    event.eventTime,
+                                )
+                            ) {
+                                toggleBlock(block)
+                                toggled = true
+                            }
                         } else if (moved &&
                             presetBytes[block.byteIndex] != startValue
                         ) {
                             if (block.byteIndex == 5) presetBytes[0] = 1
+                            if (block.byteIndex == 4 &&
+                                presetBytes[4] != 0
+                            ) {
+                                lastGateValue = presetBytes[4]
+                            }
+                            if (block.byteIndex == 17 &&
+                                presetBytes[17] != 0
+                            ) {
+                                lastCabValue = presetBytes[17]
+                            }
                             sendLive(switchIndex = null)
                         }
+                        if (moved) blockDoubleTap.reset()
                         v.performClick()
                         // Redesenha depois que o toque termina de
                         // ser entregue, nunca trocando a vista no
                         // meio do gesto.
-                        if (moved || block.switchIndex != null ||
-                            renderPending
-                        ) {
+                        if (moved || toggled || renderPending) {
                             renderPending = false
                             postRender()
                         }
@@ -2712,6 +2959,17 @@ class MainActivity : Activity() {
                     if (!fromUser) return
                     try {
                         presetBytes = PresetGuard.normalize(presetBytes)
+                        // Mix do Delay é seletor de tipo em zonas:
+                        // detente tátil ao trocar de tipo, igual
+                        // aos blocos Mod e Reverb.
+                        if (byteIndex == 13 &&
+                            PresetGuard.typedZone(progress) !=
+                            PresetGuard.typedZone(presetBytes[byteIndex])
+                        ) {
+                            seekBar?.performHapticFeedback(
+                                HapticFeedbackConstants.CLOCK_TICK,
+                            )
+                        }
                         presetBytes[byteIndex] = progress.coerceIn(0, 127)
                         value.text = I18n.tr(
                             valueLabel(progress.coerceIn(0, 127)),
@@ -2916,18 +3174,84 @@ class MainActivity : Activity() {
         return column
     }
 
+    /**
+     * Bypass na tela principal, conectado ou na demonstração,
+     * nunca escondido dentro de parâmetros. Estado claro com
+     * chave e texto ligado ou desligado, toque alterna com a
+     * leitura de volta que já existia.
+     */
+    private fun bypassRow(): View? {
+        val show = demo ||
+            (source == Source.PEDAL && identity.isNotBlank())
+        if (!show) return null
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(
+                if (bypassOn) {
+                    if (lightTheme) {
+                        Color.argb(30, 224, 35, 46)
+                    } else {
+                        Color.argb(46, 224, 35, 46)
+                    }
+                } else {
+                    pal.card
+                },
+                if (focada) 16 else 20,
+                if (bypassOn) red else pal.line,
+            )
+            setPadding(dp(18), dp(6), dp(10), dp(6))
+            minimumHeight = dp(56)
+            contentDescription = I18n.tr(
+                if (bypassOn) "Bypass: ligado" else "Bypass: desligado",
+            )
+            isClickable = true
+            setOnClickListener { toggleBypass() }
+        }
+        val titles = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        titles.addView(text("Bypass", 16f, paper, bold = true))
+        titles.addView(
+            text(
+                if (bypassOn) {
+                    "Ligado, som limpo sem efeitos"
+                } else {
+                    "Desligado, preset soando"
+                },
+                12.5f,
+                muted,
+            ),
+        )
+        row.addView(
+            titles,
+            LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f,
+            ),
+        )
+        row.addView(
+            SwitchView(bypassOn, focadaSize = true).apply {
+                contentDescription = I18n.tr(
+                    if (bypassOn) {
+                        "Bypass: ligado"
+                    } else {
+                        "Bypass: desligado"
+                    },
+                )
+                setOnClickListener { toggleBypass() }
+            },
+            LinearLayout.LayoutParams(dp(64), dp(48)),
+        )
+        return row
+    }
+
     private fun pedalSwitchesRow(): View? {
         if (source != Source.PEDAL || identity.isBlank()) return null
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        row.addView(
-            smallButton(
-                if (bypassOn) "Bypass: ligado" else "Bypass: desligado",
-            ) { toggleBypass() },
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { setMargins(dp(4), dp(6), dp(4), 0) },
-        )
         row.addView(
             smallButton(
                 when (loopbackOn) {
@@ -2943,6 +3267,22 @@ class MainActivity : Activity() {
     }
 
     private fun toggleBypass() {
+        if (demo) {
+            bypassOn = !bypassOn
+            Toast.makeText(
+                this,
+                I18n.tr(
+                    if (bypassOn) {
+                        "Bypass ligado. Som limpo, sem efeitos."
+                    } else {
+                        "Bypass desligado, preset ${slotLabel(slotIndex)} de volta."
+                    },
+                ),
+                Toast.LENGTH_SHORT,
+            ).show()
+            render()
+            return
+        }
         if (!ble.ready || writingPedal || readingPedal) return
         if (!bypassOn && dirty()) {
             AlertDialog.Builder(this)
@@ -3191,7 +3531,7 @@ class MainActivity : Activity() {
         return column
     }
 
-    /** Chips de LED, bypass e loopback do Palco limpo. */
+    /** Chips de LED e loopback do Palco limpo. Bypass fica na tela principal. */
     private fun extrasChips(): View {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -3219,7 +3559,7 @@ class MainActivity : Activity() {
     }
 
     private fun chainHint(): View = text(
-        "Arraste um bloco para ajustar, afastando o dedo para o lado vira ajuste fino. Toque no número para digitar. Toque no bloco para ligar ou desligar Amp, Mod, Delay e Reverb.",
+        "Arraste um bloco para ajustar, afastando o dedo para o lado vira ajuste fino. Toque no número para digitar. Toque duplo num bloco liga e desliga a modificação.",
         if (wide()) 14f else 12f,
         muted,
     ).apply { setPadding(dp(4), dp(8), dp(4), 0) }
@@ -3279,8 +3619,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(36), 0, 0)
         }
         for ((index, item) in blocks.withIndex()) {
-            val isOn = item.switchIndex == null ||
-                PresetGuard.normalize(presetBytes)[item.switchIndex] != 0
+            val isOn = blockOn(item)
             val isFocus = index == focusBlock
             val cell = LinearLayout(this).apply {
                 orientation = if (wide()) {
@@ -3291,14 +3630,26 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 minimumHeight = dp(48)
                 setPadding(dp(4), dp(8), dp(4), dp(8))
-                contentDescription = I18n.tr(item.title)
+                contentDescription = I18n.tr(blockToggleLabel(item))
                 isSelected = isFocus
                 setOnClickListener {
-                    focusBlock = index
-                    getSharedPreferences("tankfree", MODE_PRIVATE)
-                        .edit().putLong("bloco_foco", index.toLong())
-                        .apply()
-                    render()
+                    // Toque simples foca o bloco. Toque duplo no
+                    // mesmo ícone liga e desliga a modificação,
+                    // sem precisar da chave.
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (blockDoubleTap.tap(item.byteIndex, now) &&
+                        source != Source.MEMORIA &&
+                        source != Source.DESCONECTADO
+                    ) {
+                        focusBlock = index
+                        toggleBlock(item)
+                    } else {
+                        focusBlock = index
+                        getSharedPreferences("tankfree", MODE_PRIVATE)
+                            .edit().putLong("bloco_foco", index.toLong())
+                            .apply()
+                        render()
+                    }
                 }
             }
             cell.addView(
@@ -3424,9 +3775,12 @@ class MainActivity : Activity() {
         }
         right.addView(focusHead)
         val knobSize = if (wide()) 238 else 196
-        val knob = KnobView(block.fraction, knobSize)
-        val isOff = block.switchIndex != null &&
-            PresetGuard.normalize(presetBytes)[block.switchIndex] == 0
+        val knob = KnobView(
+            block.fraction,
+            knobSize,
+            detents = if (isDiscrete(block)) block.max + 1 else 0,
+        )
+        val isOff = !blockOn(block)
         val knobWrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -3456,9 +3810,29 @@ class MainActivity : Activity() {
                 }
             }
         }
-        knobWrap.addView(valueView)
+        val valueRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        valueRow.addView(stepButton("−", "Diminuir ${block.title}") {
+            stepBlock(block, -1)
+        })
+        valueRow.addView(valueView)
+        valueRow.addView(stepButton("+", "Aumentar ${block.title}") {
+            stepBlock(block, 1)
+        })
+        knobWrap.addView(valueRow)
         attachBlockTouch(knobWrap, knob, valueView, block)
         right.addView(knobWrap)
+        bypassRow()?.let { row ->
+            right.addView(
+                row,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, dp(26), 0, 0) },
+            )
+        }
         right.addView(
             parametersSection(includeExtras = true),
             LinearLayout.LayoutParams(
@@ -3540,6 +3914,10 @@ class MainActivity : Activity() {
         var startY = 0f
         var startValue = 0
         var moved = false
+        var gesture: KnobGesture? = null
+        var lastZone = PresetGuard.typedZone(
+            PresetGuard.normalize(presetBytes)[block.byteIndex],
+        )
         target.setOnTouchListener { v, event ->
             try {
                 presetBytes = PresetGuard.normalize(presetBytes)
@@ -3555,16 +3933,29 @@ class MainActivity : Activity() {
                         startValue = presetBytes[block.byteIndex]
                             .coerceIn(0, block.max)
                         moved = false
+                        gesture = knobGestureFor(block, startX, startY)
+                        lastZone = PresetGuard.typedZone(startValue)
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        val next = PresetGuard.knobNext(
-                            startValue, startX, startY,
-                            event.x, event.y,
-                            dp(160).toFloat(), dp(2).toFloat(),
-                            dp(8).toFloat(), block.max,
-                        )
+                        if (kotlin.math.abs(event.x - startX) > dp(12) ||
+                            kotlin.math.abs(event.y - startY) > dp(12)
+                        ) {
+                            moved = true
+                        }
+                        val g = gesture ?: knobGestureFor(
+                            block, startX, startY,
+                        ).also { gesture = it }
+                        val next = g.onMove(event.x, event.y)
                         if (next != startValue) moved = true
+                        if (g.lastSteps != 0 &&
+                            (isDiscrete(block) ||
+                                (isTyped(block) &&
+                                    PresetGuard.typedZone(next) != lastZone))
+                        ) {
+                            detentTick(v, knob)
+                        }
+                        lastZone = PresetGuard.typedZone(next)
                         if (next != presetBytes[block.byteIndex]) {
                             presetBytes[block.byteIndex] = next
                             knob.fraction = if (block.max == 0) {
@@ -3591,7 +3982,30 @@ class MainActivity : Activity() {
                             presetBytes[block.byteIndex] != startValue
                         ) {
                             if (block.byteIndex == 5) presetBytes[0] = 1
+                            if (block.byteIndex == 4 &&
+                                presetBytes[4] != 0
+                            ) {
+                                lastGateValue = presetBytes[4]
+                            }
+                            if (block.byteIndex == 17 &&
+                                presetBytes[17] != 0
+                            ) {
+                                lastCabValue = presetBytes[17]
+                            }
                             sendLive(switchIndex = null)
+                        }
+                        if (moved) {
+                            blockDoubleTap.reset()
+                        } else if (
+                            event.actionMasked == MotionEvent.ACTION_UP &&
+                            blockDoubleTap.tap(
+                                block.byteIndex,
+                                event.eventTime,
+                            )
+                        ) {
+                            // Toque duplo na rodinha também liga e
+                            // desliga, igual ao ícone da cadeia.
+                            toggleBlock(block)
                         }
                         v.performClick()
                         renderPending = false
@@ -3649,6 +4063,15 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
             }
             left.addView(presetCard())
+            bypassRow()?.let { row ->
+                left.addView(
+                    row,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { setMargins(0, dp(14), 0, 0) },
+                )
+            }
             left.addView(sectionTitle("Cadeia de efeitos"))
             left.addView(chainGrid())
             val right = LinearLayout(this).apply {
@@ -3729,6 +4152,15 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { setMargins(0, dp(6), 0, 0) },
         )
+        bypassRow()?.let { row ->
+            column.addView(
+                row,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, dp(14), 0, 0) },
+            )
+        }
         column.addView(sectionTitle("Cadeia de efeitos"))
         column.addView(chainGrid())
         if (source == Source.MEMORIA) {

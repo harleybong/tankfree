@@ -9,6 +9,14 @@ package app.tankfree
 internal object I18nData {
 
     val EN: Map<String, String> = mapOf(
+        "Bypass" to "Bypass",
+        "Ligado, som limpo sem efeitos" to "On, clean sound with no effects",
+        "Desligado, preset soando" to "Off, preset playing",
+        "{0} ligado. Toque duplo para desligar." to "{0} on. Double tap to turn off.",
+        "{0} desligado. Toque duplo para ligar." to "{0} off. Double tap to turn on.",
+        "Diminuir {0}" to "Decrease {0}",
+        "Aumentar {0}" to "Increase {0}",
+        "Arraste um bloco para ajustar, afastando o dedo para o lado vira ajuste fino. Toque no número para digitar. Toque duplo num bloco liga e desliga a modificação." to "Drag a block to adjust, moving your finger sideways for fine adjustment. Tap the number to type it. Double tap a block to turn its effect on or off.",
         "Atualização baixada" to "Update downloaded",
         "A versão {0} já baixou neste aparelho. Toque em Instalar agora para abrir o instalador do Android." to "Version {0} is already downloaded on this device. Tap Install now to open the Android installer.",
         "Instalar agora" to "Install now",
@@ -711,6 +719,14 @@ internal object I18nData {
     )
 
     val ES: Map<String, String> = mapOf(
+        "Bypass" to "Bypass",
+        "Ligado, som limpo sem efeitos" to "Encendido, sonido limpio sin efectos",
+        "Desligado, preset soando" to "Apagado, preset sonando",
+        "{0} ligado. Toque duplo para desligar." to "{0} encendido. Toca dos veces para apagar.",
+        "{0} desligado. Toque duplo para ligar." to "{0} apagado. Toca dos veces para encender.",
+        "Diminuir {0}" to "Disminuir {0}",
+        "Aumentar {0}" to "Aumentar {0}",
+        "Arraste um bloco para ajustar, afastando o dedo para o lado vira ajuste fino. Toque no número para digitar. Toque duplo num bloco liga e desliga a modificação." to "Arrastra un bloque para ajustar, alejando el dedo hacia el lado para ajuste fino. Toca el número para escribirlo. Toca dos veces un bloque para encender o apagar su efecto.",
         "Atualização baixada" to "Actualización descargada",
         "A versão {0} já baixou neste aparelho. Toque em Instalar agora para abrir o instalador do Android." to "La versión {0} ya se descargó en este dispositivo. Toca Instalar ahora para abrir el instalador de Android.",
         "Instalar agora" to "Instalar ahora",
