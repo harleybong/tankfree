@@ -24,15 +24,15 @@ fun main() {
     val cause = IllegalStateException("causa interna de teste")
     val error = RuntimeException("queda de teste", cause)
     val report = CrashReportFormat.format(
-        versionName = "1.0.7",
-        versionCode = 13,
+        versionName = "2.0.0",
+        versionCode = 14,
         atMillis = 1_767_000_000_000L,
         stage = "arrasto do bloco GATE",
         breadcrumbs = ring.snapshot(),
         threadName = "main",
         error = error,
     )
-    crashCheck(report.contains("Versão: 1.0.7 (código 13)"), "versão no relatório")
+    crashCheck(report.contains("Versão: 2.0.0 (código 14)"), "versão no relatório")
     crashCheck(report.contains("Hora: 2025-"), "hora no relatório")
     crashCheck(
         report.contains("Última etapa: arrasto do bloco GATE"),

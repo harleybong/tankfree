@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="pedal"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_pedal"
+        android:shortcutLongLabel="@string/shortcut_pedal">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.tankfree"
+            android:targetClass="app.tankfree.MainActivity">
+            <extra android:name="atalho" android:value="pedal" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="guitarra"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_guitar"
+        android:shortcutLongLabel="@string/shortcut_guitar">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.tankfree"
+            android:targetClass="app.tankfree.MainActivity">
+            <extra android:name="atalho" android:value="pedal" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="presets"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_presets"
+        android:shortcutLongLabel="@string/shortcut_presets">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.tankfree"
+            android:targetClass="app.tankfree.MainActivity">
+            <extra android:name="atalho" android:value="presets" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+</shortcuts>

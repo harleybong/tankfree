@@ -1,4 +1,4 @@
-//! Ponte JNI do TankFree.
+//! Ponte JNI do Tonka.
 //!
 //! Mesmo padrão dos outros apps: interface Android em Kotlin e
 //! núcleo em Rust via NDK, com a fronteira em JSON. O núcleo é

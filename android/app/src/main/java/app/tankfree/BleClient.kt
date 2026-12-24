@@ -134,7 +134,7 @@ class BleClient(
     private val queue = PedalQueue(
         deliver = { block -> main.post(block) },
         onCallbackError = { label, e ->
-            Log.e("TankFree", "callback de $label falhou", e)
+            Log.e("Tonka", "callback de $label falhou", e)
             log("Erro ao mostrar o resultado de $label: ${e.message}")
         },
         onQueued = { label, pos ->
@@ -161,7 +161,7 @@ class BleClient(
             try {
                 block()
             } catch (e: Throwable) {
-                Log.e("TankFree", "callback de $label falhou", e)
+                Log.e("Tonka", "callback de $label falhou", e)
                 try {
                     onLog("Erro ao mostrar $label: ${e.message}")
                 } catch (_: Throwable) {
@@ -306,7 +306,7 @@ class BleClient(
                     connect(result.device)
                 }
               } catch (e: Throwable) {
-                Log.e("TankFree", "resultado de busca falhou", e)
+                Log.e("Tonka", "resultado de busca falhou", e)
                 log("Erro ao tratar aparelho encontrado: ${e.message}")
               }
             }
@@ -491,7 +491,7 @@ class BleClient(
                 }
             }
           } catch (e: Throwable) {
-            Log.e("TankFree", "mudança de conexão falhou", e)
+            Log.e("Tonka", "mudança de conexão falhou", e)
             log("Erro ao tratar mudança de conexão: ${e.message}")
           }
         }
@@ -503,7 +503,7 @@ class BleClient(
                 log("MTU negociado: $mtu.")
                 g.discoverServices()
             } catch (e: Throwable) {
-                Log.e("TankFree", "MTU falhou", e)
+                Log.e("Tonka", "MTU falhou", e)
                 log("Erro ao listar serviços do pedal: ${e.message}")
                 connecting = false
                 finishOutcome(false)
@@ -567,14 +567,14 @@ class BleClient(
                     safeMain("pedal pronto") { onReady(name, address) }
                 }
               } catch (e: Throwable) {
-                Log.e("TankFree", "canal pronto falhou", e)
+                Log.e("Tonka", "canal pronto falhou", e)
                 log("Erro ao abrir o canal do pedal: ${e.message}")
                 connecting = false
                 finishOutcome(false)
               }
             }, 200)
           } catch (e: Throwable) {
-            Log.e("TankFree", "descoberta de serviços falhou", e)
+            Log.e("Tonka", "descoberta de serviços falhou", e)
             log("Erro ao abrir o canal do pedal: ${e.message}")
             connecting = false
             finishOutcome(false)
@@ -589,7 +589,7 @@ class BleClient(
             try {
                 onNotify(value)
             } catch (e: Throwable) {
-                Log.e("TankFree", "notificação falhou", e)
+                Log.e("Tonka", "notificação falhou", e)
                 log("Erro ao tratar resposta do pedal: ${e.message}")
             }
         }
@@ -603,7 +603,7 @@ class BleClient(
                 @Suppress("DEPRECATION")
                 characteristic.value?.let { onNotify(it) }
             } catch (e: Throwable) {
-                Log.e("TankFree", "notificação falhou", e)
+                Log.e("Tonka", "notificação falhou", e)
                 log("Erro ao tratar resposta do pedal: ${e.message}")
             }
         }

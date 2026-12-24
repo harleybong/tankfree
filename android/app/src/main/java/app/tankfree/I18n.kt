@@ -1,6 +1,7 @@
 package app.tankfree
 
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Três idiomas da interface: português, inglês e espanhol.
@@ -56,12 +57,15 @@ object I18n {
         }
     }
 
-    private val cache = HashMap<String, String>()
+    // Cache seguro entre threads: callback Bluetooth e tela
+    // principal podem traduzir ao mesmo tempo.
+    private val cache = ConcurrentHashMap<String, String>()
 
     private class Pattern(
         val regex: Regex,
         val target: String,
         val indices: List<Int>,
+        val prefix: String,
     )
 
     private val patternsEn: List<Pattern> by lazy { buildPatterns(I18nData.EN) }
@@ -82,19 +86,44 @@ object I18n {
                     Regex("^" + body + "$", RegexOption.DOT_MATCHES_ALL),
                     entry.value,
                     marks,
+                    parts.firstOrNull() ?: "",
                 )
             }
 
-    fun tr(source: String): String = trDepth(source, 0)
+    /**
+     * Traduzir nunca lança: qualquer falha interna devolve o
+     * texto de origem. Trocar de idioma redesenha a tela inteira
+     * passando por aqui, e uma exceção aqui derrubava o desenho
+     * inteiro para a tela de segurança.
+     */
+    fun tr(source: String): String = try {
+        trDepth(source, 0)
+    } catch (_: Throwable) {
+        source
+    }
 
     private fun trDepth(source: String, depth: Int): String {
         if (lang == Lang.PT || source.isEmpty()) return source
         cache[source]?.let { return it }
         val map = if (lang == Lang.EN) I18nData.EN else I18nData.ES
         var result = map[source]
-        if (result == null) {
+        // Texto longo ou com muitas linhas, como o resumo do
+        // diagnóstico já traduzido linha a linha, não entra na
+        // busca por padrões: eram cerca de 200 regex com ponto
+        // casando quebra de linha sobre o texto inteiro a cada
+        // redesenho depois da troca de idioma.
+        val patternCandidate = source.length <= 1200 &&
+            source.count { it == '\n' } <= 4
+        if (result == null && patternCandidate) {
             val patterns = if (lang == Lang.EN) patternsEn else patternsEs
             for (pattern in patterns) {
+                // Só tenta padrão cujo começo literal casa: sem
+                // isso cada texto varria todos os padrões.
+                if (pattern.prefix.isNotEmpty() &&
+                    !source.startsWith(pattern.prefix)
+                ) {
+                    continue
+                }
                 val match = pattern.regex.matchEntire(source) ?: continue
                 var out = pattern.target
                 match.groupValues.drop(1).forEachIndexed { pos, captured ->

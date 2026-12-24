@@ -3,7 +3,7 @@ name = "tankfree-android"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Ponte JNI do TankFree: expõe o núcleo Rust ao Kotlin por comandos JSON"
+description = "Ponte JNI do Tonka: expõe o núcleo Rust ao Kotlin por comandos JSON"
 
 [lib]
 name = "tankfree"

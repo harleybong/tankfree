@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Monta o APK sem Gradle, para ambientes onde o daemon do Gradle
 # não completa a conversa. Mesmo padrão do Farol. Requer SDK 34,
-# JDK 17, NDK e os jars do Kotlin em .tools/kotlin-cache.
+# JDK 17 ou 21 com alvo 17, NDK e os jars do Kotlin em
+# .tools/kotlin-cache. O D8 do SDK 34 recusa class file acima
+# do Java 17, por isso javac e Kotlin miram 17 sempre.
 # Uso: ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-#      ./scripts/build-apk-manual.sh 1.0.7 13
+#      ./scripts/build-apk-manual.sh 2.0.0 14
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SDK="${ANDROID_HOME:?defina ANDROID_HOME}"
 JDK="${JAVA_HOME:?defina JAVA_HOME}"
 CACHE="${KOTLIN_CACHE:-.tools/kotlin-cache}"
-VERSAO="${1:-1.0.7}"
-CODIGO="${2:-13}"
+VERSAO="${1:-2.0.0}"
+CODIGO="${2:-14}"
 BT="$SDK/build-tools/34.0.0"
 KC=$(find "$CACHE" -name "kotlin-compiler-embeddable-2.0.20.jar" | head -1)
 KS=$(find "$CACHE" -name "kotlin-stdlib-2.0.20.jar" | head -1)
@@ -34,8 +36,8 @@ public final class BuildConfig {
     public static final String VERSION_NAME = "$VERSAO";
 }
 EOF
-"$JDK/bin/javac" -encoding UTF-8 -cp "$SDK/platforms/android-34/android.jar" -d "$WORK/classes" "$WORK"/gen/app/tankfree/*.java
-"$JDK/bin/java" -cp "$KC:$KS:$TR:$AN:$CO" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -classpath "$SDK/platforms/android-34/android.jar:$KS:$WORK/classes" -d "$WORK/classes" android/app/src/main/java/app/tankfree/*.kt
+"$JDK/bin/javac" -encoding UTF-8 --release 17 -cp "$SDK/platforms/android-34/android.jar" -d "$WORK/classes" "$WORK"/gen/app/tankfree/*.java
+"$JDK/bin/java" -cp "$KC:$KS:$TR:$AN:$CO" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -jvm-target 17 -classpath "$SDK/platforms/android-34/android.jar:$KS:$WORK/classes" -d "$WORK/classes" android/app/src/main/java/app/tankfree/*.kt
 (cd "$WORK/classes" && zip -qr "$WORK/classes.jar" .)
 "$JDK/bin/java" -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --lib "$SDK/platforms/android-34/android.jar" --min-api 26 --output "$WORK/dex" "$WORK/classes.jar" "$KS"
 cp "$WORK/base.apk" "$WORK/unsigned.apk"
@@ -52,7 +54,7 @@ CHAVE="${TANKFREE_KEYSTORE:-.tools/tankfree-release.keystore}"
 SENHA_ARQUIVO="${TANKFREE_KEYSTORE_PASS_FILE:-.tools/tankfree-release.pass}"
 APELIDO="${TANKFREE_KEY_ALIAS:-tankfree}"
 if [ -f "$CHAVE" ] && [ -f "$SENHA_ARQUIVO" ]; then
-  SAIDA="entrega/tankfree-$VERSAO.apk"
+  SAIDA="entrega/tonka-$VERSAO.apk"
   "$BT/apksigner" sign --ks "$CHAVE" --ks-key-alias "$APELIDO" \
     --ks-pass "file:$SENHA_ARQUIVO" --key-pass "file:$SENHA_ARQUIVO" \
     --out "$SAIDA" "$WORK/aligned.apk"

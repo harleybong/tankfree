@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">TankFree</string>
+    <string name="app_name">Tonka</string>
     <string name="install_unknown_apps">Permite instalar apps de esta fuente para terminar la actualización.</string>
+    <!-- Atalhos por função: o nome Tonka não diz o que o app faz,
+         então pedal, guitarra e presets aparecem como atalhos.
+         Sem promessa de indexação pelo buscador do aparelho. -->
+    <string name="shortcut_pedal">Pedal</string>
+    <string name="shortcut_guitar">Guitarra</string>
+    <string name="shortcut_presets">Presets</string>
 </resources>

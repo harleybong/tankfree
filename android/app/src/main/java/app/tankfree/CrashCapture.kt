@@ -27,6 +27,9 @@ internal object CrashCapture {
     private const val KEY_LAST_STAGE = "ultima_etapa_conhecida"
     private const val KEY_BREADCRUMBS = "etapas_recentes"
     private const val REPORT_FILE = "ultima-queda.txt"
+    private const val KEY_RENDER_WHEN = "falha_desenho_quando"
+    private const val KEY_RENDER_STAGE = "falha_desenho_etapa"
+    private const val RENDER_FILE = "falha-desenho.txt"
 
     data class SavedCrash(
         val report: String,
@@ -157,6 +160,91 @@ internal object CrashCapture {
         }
         return ok
     }
+
+
+    /**
+     * Falha de desenho gravada de forma síncrona, arquivo com
+     * sincronização e preferências com commit, antes de qualquer
+     * tela de segurança. Nada de agenda assíncrona que some se o
+     * app fechar logo depois, que foi o diagnóstico vazio real.
+     */
+    fun saveRenderFailure(report: String, stage: String): Boolean {
+        val ctx = appContext ?: return false
+        var ok = true
+        try {
+            val file = File(ctx.filesDir, RENDER_FILE)
+            FileOutputStream(file, false).use { out ->
+                out.write(report.toByteArray(Charsets.UTF_8))
+                out.flush()
+                out.fd.sync()
+            }
+        } catch (_: Throwable) {
+            ok = false
+        }
+        try {
+            val committed = ctx.getSharedPreferences(
+                PREFS,
+                Context.MODE_PRIVATE,
+            ).edit()
+                .putLong(KEY_RENDER_WHEN, System.currentTimeMillis())
+                .putString(KEY_RENDER_STAGE, stage.take(160))
+                .commit()
+            if (!committed) ok = false
+        } catch (_: Throwable) {
+            ok = false
+        }
+        return ok
+    }
+
+    fun renderFailure(context: Context): SavedCrash? {
+        val ctx = context.applicationContext
+        val report = try {
+            val file = File(ctx.filesDir, RENDER_FILE)
+            if (file.isFile && file.length() in 1..2_000_000L) {
+                file.readText(Charsets.UTF_8).takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return SavedCrash(
+            report = report,
+            atMillis = prefs.safeLong(KEY_RENDER_WHEN, 0L).coerceAtLeast(0L),
+            version = "",
+            stage = prefs.safeString(KEY_RENDER_STAGE, "")?.take(160) ?: "",
+        )
+    }
+
+    fun hasRenderFailure(context: Context): Boolean =
+        renderFailure(context) != null
+
+    fun clearRenderFailure(context: Context): Boolean {
+        val ctx = context.applicationContext
+        var ok = true
+        try {
+            val file = File(ctx.filesDir, RENDER_FILE)
+            if (file.exists() && !file.delete()) ok = false
+        } catch (_: Throwable) {
+            ok = false
+        }
+        try {
+            val removed = ctx.getSharedPreferences(
+                PREFS,
+                Context.MODE_PRIVATE,
+            ).edit()
+                .remove(KEY_RENDER_WHEN)
+                .remove(KEY_RENDER_STAGE)
+                .commit()
+            if (!removed) ok = false
+        } catch (_: Throwable) {
+            ok = false
+        }
+        return ok
+    }
+
+    fun lastStage(): String = lastStage
 
     private fun restoreBreadcrumbs() {
         try {

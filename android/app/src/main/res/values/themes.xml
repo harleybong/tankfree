@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Identidade preto e vermelho da prévia aprovada nos dois
-         temas, sem faixa preta: barras transparentes sobre o
-         fundo do app, ícones claros e legíveis. -->
-    <style name="Theme.TankFree" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0D0A0C</item>
-        <item name="android:colorAccent">#E63946</item>
+    <!-- Tonka abre na interface Palco limpo clara: fundo cinza
+         quente, barras transparentes e ícones escuros legíveis,
+         sem faixa preta. O app ajusta as barras ao tema escolhido
+         nos Ajustes, claro, escuro ou preto OLED. -->
+    <style name="Theme.Tonka" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#F4F2EF</item>
+        <item name="android:colorAccent">#E0232E</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

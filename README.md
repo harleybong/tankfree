@@ -1,4 +1,4 @@
-# TankFree
+# Tonka
 
 Editor para o pedal M-VAVE Tank-G v2, para usar no celular,
 em português, inglês e espanhol. Interface Android em Kotlin e
@@ -18,14 +18,31 @@ por vez: pedido novo espera a vez em vez de ser recusado,
 toque repetido não duplica salvar nem trocar, e queda de
 conexão cancela o que estava esperando com aviso honesto.
 
-A identidade é preto profundo com vermelho de pedal de
-distorção, no celular e no tablet, em dois modos escuros com
-escolha em Ajustes: escuro normal, padrão, com brilho de palco
-e cartões levantados, e preto OLED, com fundo preto puro, tudo
-só no contorno e barra de status preta pura. A escolha fica
-guardada neste aparelho e vale na hora. Sem pedal conectado e sem
-leitura anterior, a tela inicial mostra o cartão honesto
-"Nenhum pedal conectado", sem preset inventado. Com leitura
+O Tonka se chamava TankFree até a versão 1.0.7. O pacote, a
+assinatura e os dados guardados continuam os mesmos, então a
+atualização instala por cima sem perder nada. O repositório
+continua harleybong/tankfree por enquanto.
+
+São duas interfaces, escolha em Ajustes guardada neste
+aparelho, trocando na hora sem perder estado nem conexão. O
+padrão inicial é o Palco limpo, que abre claro: cinza quente
+arejado, cartões planos, botões minimalistas grandes e
+vermelho vivo como único destaque. A outra é a Focada: preto
+e vermelho contido, cadeia em linha, um bloco em foco por vez
+e Salvar e Desfazer só quando há alteração. As duas têm
+claro, escuro e preto OLED, parâmetros completos retráteis
+com estado lembrado, barra inteligente animada, desconectado
+só Conectar e Ajustes, conectado Pedal, Presets, Biblioteca e
+Ajustes, e X visível em todo diálogo. As direções aprovadas
+estão em `DESIGN.md` e nas prévias
+`previa/previa-tonka-c-palco-limpo.html` e
+`previa/previa-tonka-f-focada.html`. Atalhos por função,
+pedal, guitarra e presets nos três idiomas, acompanham o app
+para a busca do aparelho, sem promessa de indexação.
+
+Sem pedal conectado e sem leitura anterior, a tela inicial
+mostra o pedal desenhado e "Nenhum pedal conectado", sem
+preset inventado. Com leitura
 anterior, mostra o último preset lido marcado como memória,
 com a data e a cadeia apagada. A demonstração só abre pelo
 botão "Ver demonstração" em Ajustes, claramente marcada. A
@@ -61,7 +78,7 @@ guardado num slot do pedal pelo mesmo caminho, restaura um
 backup dos 36 e exporta e importa o arquivo .atkg de 36
 presets, o mesmo formato de compartilhar do app original.
 A gravação foi confirmada no pedal real. A tela do pedal tem
-os parâmetros completos, ganho, agudo, médio, grave, volume,
+os parâmetros completos retráteis, ganho, agudo, médio, grave, volume,
 velocidade do Mod, mix do Delay e mix do Reverb, com nomes de
 amp e cab do manual do firmware 96, cor do LED por preset,
 bypass geral e loopback pelo app. Na grade, segurar um preset
@@ -88,7 +105,7 @@ se você tocar nele.
 
 ## Apoie o projeto
 
-Se o TankFree ajudar no seu som, você pode apoiar o projeto pelo
+Se o Tonka ajudar no seu som, você pode apoiar o projeto pelo
 Ko-fi: https://ko-fi.com/harleynascimento
 
 ## Estrutura
@@ -100,7 +117,8 @@ Ko-fi: https://ko-fi.com/harleynascimento
 - `android/` app Android em Kotlin.
 - `PROTOCOLO.md` evidências do protocolo e fontes abertas.
 - `docs/releases/` notas de cada versão publicada.
-- `previa/` prévia aprovada da interface.
+- `previa/` prévias aprovadas das duas interfaces.
+- `DESIGN.md` direções aprovadas, cores, medidas e movimento.
 
 ## Compilar
 
@@ -122,7 +140,7 @@ APK sem Gradle, padrão usado neste ambiente:
 
 ```sh
 ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-  ./scripts/build-apk-manual.sh 1.0.7 13
+  ./scripts/build-apk-manual.sh 2.0.0 14
 ```
 
 A chave de assinatura fica fora do repositório, em `.tools/` no

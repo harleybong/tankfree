@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Confere os três idiomas do TankFree antes de subir.
+"""Confere os três idiomas do Tonka antes de subir.
 
 Português é a chave do dicionário em I18nData.kt. Inglês e
 espanhol precisam ter exatamente as mesmas chaves, os mesmos

@@ -1,4 +1,4 @@
-//! Núcleo do TankFree.
+//! Núcleo do Tonka.
 //!
 //! Cuida do modelo de preset do M-VAVE Tank-G v2 (registro de 21
 //! bytes), dos quadros de leitura e escrita do canal Bluetooth do
@@ -510,7 +510,7 @@ pub struct PresetFile {
 
 pub fn export_json(nome: &str, preset: &Preset) -> Result<String, String> {
     let f = PresetFile {
-        formato: "tankfree-preset".into(),
+        formato: "tonka-preset".into(),
         versao: 1,
         nome: nome.trim().to_string(),
         bytes: preset.to_bytes().to_vec(),
@@ -536,9 +536,11 @@ pub fn import_tkg(bytes: &[u8]) -> Result<Preset, String> {
 }
 
 pub fn import_json(text: &str) -> Result<(String, Preset), String> {
-    let f: PresetFile = serde_json::from_str(text)
-        .map_err(|_| "arquivo não é um preset do TankFree".to_string())?;
-    if f.formato != "tankfree-preset" || f.versao != 1 {
+    let f: PresetFile =
+        serde_json::from_str(text).map_err(|_| "arquivo não é um preset do Tonka".to_string())?;
+    // Aceita o formato antigo do TankFree para arquivos
+    // exportados antes da renomeação continuarem abrindo.
+    if (f.formato != "tonka-preset" && f.formato != "tankfree-preset") || f.versao != 1 {
         return Err("formato ou versão de preset não reconhecidos".into());
     }
     let preset = Preset::from_bytes(&f.bytes)?;

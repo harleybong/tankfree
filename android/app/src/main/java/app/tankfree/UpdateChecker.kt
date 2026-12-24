@@ -42,7 +42,7 @@ object UpdateChecker {
             c.readTimeout = 15_000
             c.setRequestProperty("Accept", "application/vnd.github+json")
             c.setRequestProperty(
-                "User-Agent", "TankFree/${BuildConfig.VERSION_NAME} (Android)"
+                "User-Agent", "Tonka/${BuildConfig.VERSION_NAME} (Android)"
             )
             if (c.responseCode != 200) {
                 c.disconnect()
@@ -70,23 +70,26 @@ object UpdateChecker {
             var apkSize = 0L
             val assets = root.optJSONArray("assets")
             if (assets != null) {
-                // Asset exato da versão primeiro, igual ao PairFree:
-                // pegar o primeiro .apk qualquer pode baixar arquivo
-                // errado se a release um dia tiver mais de um.
-                val wanted = "tankfree-$version.apk"
+                // Asset exato da versão primeiro: pegar o primeiro
+                // .apk qualquer pode baixar arquivo errado se a
+                // release um dia tiver mais de um. O padrão antigo
+                // tankfree-versão.apk é aceito como segunda opção,
+                // para release publicada antes da renomeação para
+                // Tonka continuar instalável pelo atualizador.
+                val wanted = listOf(
+                    "tonka-$version.apk",
+                    "tankfree-$version.apk",
+                )
                 var fallback: JSONObject? = null
-                for (i in 0 until assets.length()) {
-                    val a = assets.optJSONObject(i) ?: continue
-                    val name = a.optString("name")
-                    if (name == wanted) {
-                        fallback = a
-                        break
+                for (candidate in wanted) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.optJSONObject(i) ?: continue
+                        if (a.optString("name") == candidate) {
+                            fallback = a
+                            break
+                        }
                     }
-                    if (fallback == null &&
-                        name.endsWith(".apk", ignoreCase = true)
-                    ) {
-                        fallback = a
-                    }
+                    if (fallback != null) break
                 }
                 if (fallback != null) {
                     apkName = fallback.optString("name")
@@ -143,9 +146,10 @@ object UpdateChecker {
     ): File {
         val url = release.apkUrl
             ?: throw IOException("A versão nova não trouxe APK para baixar.")
-        val wantedName = "tankfree-${release.version}.apk"
+        val wantedName = "tonka-${release.version}.apk"
+        val legacyName = "tankfree-${release.version}.apk"
         val name = release.apkName
-            ?.takeIf { it == wantedName }
+            ?.takeIf { it == wantedName || it == legacyName }
             ?: wantedName
         val dir = File(ctx.cacheDir, "update").apply { mkdirs() }
         val partial = File(dir, "$name.part")
@@ -160,7 +164,7 @@ object UpdateChecker {
             c.connectTimeout = 15_000
             c.readTimeout = 120_000
             c.setRequestProperty(
-                "User-Agent", "TankFree/${BuildConfig.VERSION_NAME} (Android)"
+                "User-Agent", "Tonka/${BuildConfig.VERSION_NAME} (Android)"
             )
             if (c.responseCode !in 200..299) {
                 throw IOException(

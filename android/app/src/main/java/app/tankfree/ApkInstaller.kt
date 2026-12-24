@@ -25,7 +25,7 @@ object ApkInstaller {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
             activity.packageManager.canRequestPackageInstalls()
 
-    /** Tela do Android para permitir instalar a partir do TankFree. */
+    /** Tela do Android para permitir instalar a partir do Tonka. */
     fun requestPermission(activity: Activity) {
         try {
             activity.startActivity(

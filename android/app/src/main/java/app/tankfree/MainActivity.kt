@@ -47,12 +47,21 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * TankFree, editor do Tank-G v2 em português.
+ * Tonka, editor do Tank-G v2 em português, inglês e espanhol.
+ * Antes se chamava TankFree: pacote, assinatura e dados guardados
+ * continuam os mesmos, só o nome visível mudou.
  *
- * A tela segue a prévia aprovada: preto profundo com vermelho de
- * pedal de distorção, cartão do preset, cadeia em seis blocos com
- * botões giratórios, grade de presets e abas Pedal, Presets,
- * Biblioteca e Ajustes.
+ * Duas interfaces aprovadas, escolha nos Ajustes guardada neste
+ * aparelho, trocando na hora sem perder estado nem conexão.
+ * Padrão inicial declarado: Palco limpo, que abre clara, cinza
+ * quente arejado, cartões planos e vermelho vivo como único
+ * destaque, idêntica à prévia C. A outra é a Focada, idêntica à
+ * prévia F: preto e vermelho contido, cadeia em linha, um bloco
+ * em foco por vez e Salvar e Desfazer só com alteração. As duas
+ * têm claro, escuro e preto OLED, parâmetros completos
+ * retráteis com estado lembrado, barra inteligente animada,
+ * desconectado só Conectar e Ajustes, conectado Pedal, Presets,
+ * Biblioteca e Ajustes, e X visível em todo diálogo.
  *
  * Sem pedal conectado e sem leitura anterior, a tela inicial é o
  * cartão honesto de conexão, sem preset inventado. Com leitura
@@ -80,36 +89,100 @@ import java.util.Locale
  */
 class MainActivity : Activity() {
 
-    // Identidade preto e vermelho da prévia aprovada, em dois
-    // modos escuros escolhidos nos Ajustes: escuro normal, com
-    // brilho radial e cartões levantados, e preto OLED, com
-    // fundo preto puro e tudo só no contorno.
-    private var oled = false
+    // Duas interfaces aprovadas. Padrão inicial: Palco limpo,
+    // abrindo clara. Quem já usava o app mantém o modo escuro
+    // ou OLED que tinha escolhido antes da renomeação.
+    private var interfaceMode = "palco"
+    private var appearance = "claro"
+    private val focada: Boolean get() = interfaceMode == "focada"
+    private val oled: Boolean get() = appearance == "oled"
+    private val lightTheme: Boolean get() = appearance == "claro"
+
+    private data class Palette(
+        val bg: Int,
+        val bgTop: Int,
+        val card: Int,
+        val card2: Int,
+        val line: Int,
+        val tx: Int,
+        val sub: Int,
+        val mut: Int,
+        val faint: Int,
+        val red: Int,
+        val redSoft: Int,
+        val redPale: Int,
+        val bar: Int,
+    )
+
+    private fun c(hex: String): Int = Color.parseColor(hex)
+
+    // Cores exatas das prévias aprovadas C e F, nos três temas.
+    private val pal: Palette
+        get() = when {
+            focada && oled -> Palette(
+                c("#000000"), c("#000000"), c("#000000"), c("#0A0A0A"),
+                c("#2C2C2C"), c("#FFFFFF"), c("#E8E8E8"), c("#C9C9C9"),
+                c("#ABABAB"), c("#E63946"), c("#FF5A68"), c("#FFB3BA"),
+                Color.argb(235, 0, 0, 0),
+            )
+            focada && lightTheme -> Palette(
+                c("#F6F2F2"), c("#F3E2E2"), c("#FFFFFF"), c("#FFFFFF"),
+                c("#E3D8D8"), c("#221418"), c("#4A343C"), c("#6E5A60"),
+                c("#8A757C"), c("#D92B3A"), c("#B81F30"), c("#8F1D29"),
+                Color.argb(235, 255, 255, 255),
+            )
+            focada -> Palette(
+                c("#141114"), c("#2A1214"), c("#211B20"), c("#2A2228"),
+                c("#332A31"), c("#FFF5F5"), c("#E8D9DC"), c("#B8A8AD"),
+                c("#A08B91"), c("#E63946"), c("#FF5A68"), c("#FFB3BA"),
+                Color.argb(235, 34, 27, 32),
+            )
+            oled -> Palette(
+                c("#000000"), c("#000000"), c("#050505"), c("#0A0A0A"),
+                c("#333333"), c("#FFFFFF"), c("#EDEDED"), c("#D6D6D6"),
+                c("#ABABAB"), c("#E0232E"), c("#FF6B74"), c("#FFB3BA"),
+                Color.argb(240, 0, 0, 0),
+            )
+            lightTheme -> Palette(
+                c("#F4F2EF"), c("#F4F2EF"), c("#FFFFFF"), c("#FFFFFF"),
+                c("#E3DED6"), c("#26221F"), c("#4A443D"), c("#6F6A61"),
+                c("#756E63"), c("#E0232E"), c("#B81F30"), c("#8F1D29"),
+                Color.argb(240, 255, 255, 255),
+            )
+            else -> Palette(
+                c("#242220"), c("#242220"), c("#2E2C29"), c("#33312D"),
+                c("#45423D"), c("#F5F2EE"), c("#DDD6CB"), c("#C4BEB4"),
+                c("#A39B8E"), c("#E0232E"), c("#FF6B74"), c("#FFB3BA"),
+                Color.argb(240, 43, 41, 38),
+            )
+        }
+
+    private val paper: Int get() = pal.tx
+    private val red: Int get() = pal.red
+    private val redSoft: Int get() = pal.redSoft
+    private val redPale: Int get() = pal.redPale
+    private val muted: Int get() = pal.mut
+    private val subText: Int get() = pal.sub
+    private val cardLine: Int get() = pal.line
+    private val blockBg: Int get() = pal.card
+    private val altBg: Int get() = pal.card2
+    private val altStroke: Int? get() = pal.line
+    // Cinza legível sobre qualquer fundo, para ícone e nome das
+    // abas inativas nunca sumirem, no claro, escuro e OLED.
+    private val navInactive: Int get() = pal.mut
+
+    // Bloco em foco da interface Focada e parâmetros retráteis
+    // com estado lembrado por interface.
+    private var focusBlock = 1
+    private var paramsOpenPalco = true
+    private var paramsOpenFocada = false
+    private var animateNextRender = false
+    private var prevNavIds: Set<String> = emptySet()
 
     // Idioma da interface: sistema, pt, en ou es, guardado
     // neste aparelho e aplicado na hora com um redesenho, sem
     // perder estado nem cair a conexão com o pedal.
     private var languageChoice = "sistema"
-    private val paper = Color.parseColor("#FFF5F5")
-    private val red = Color.parseColor("#E63946")
-    private val redSoft = Color.parseColor("#FF8A94")
-    private val redPale = Color.parseColor("#FFB3BA")
-    private val muted: Int
-        get() = if (oled) Color.argb(158, 255, 255, 255) else Color.parseColor("#A79CA0")
-    private val subText: Int
-        get() = if (oled) Color.argb(199, 255, 255, 255) else Color.parseColor("#D8C9CC")
-    private val cardLine: Int
-        get() = if (oled) Color.argb(41, 255, 255, 255) else Color.argb(36, 255, 245, 245)
-    private val blockBg: Int
-        get() = if (oled) Color.BLACK else Color.argb(15, 255, 245, 245)
-    private val altBg: Int
-        get() = if (oled) Color.BLACK else Color.argb(23, 255, 255, 255)
-    private val altStroke: Int?
-        get() = if (oled) Color.argb(64, 255, 255, 255) else null
-    // Cinza claro legível sobre o preto puro do OLED, para
-    // ícone e nome das abas inativas nunca sumirem.
-    private val navInactive: Int
-        get() = if (oled) Color.parseColor("#CFC4C8") else Color.parseColor("#B8A9AE")
 
     private var tab = "Pedal"
     private val tabHistory = mutableListOf<String>()
@@ -200,7 +273,22 @@ class MainActivity : Activity() {
         CrashCapture.install(this)
         CrashCapture.breadcrumb("abertura da tela")
         val prefs = getSharedPreferences("tankfree", MODE_PRIVATE)
-        oled = prefs.safeString("modo_escuro", "normal") == "oled"
+        // Interface e aparência: padrão inicial Palco limpo
+        // clara. Quem tinha modo escuro ou OLED guardado da
+        // versão anterior mantém a escolha, sem susto.
+        interfaceMode = prefs.safeString("interface", "palco")
+            ?.takeIf { it in setOf("palco", "focada") } ?: "palco"
+        appearance = prefs.safeString("aparencia", null)
+            ?.takeIf { it in setOf("claro", "escuro", "oled") }
+            ?: when (prefs.safeString("modo_escuro", null)) {
+                "oled" -> "oled"
+                "normal" -> "escuro"
+                else -> "claro"
+            }
+        paramsOpenPalco = prefs.safeBoolean("parametros_palco", true)
+        paramsOpenFocada = prefs.safeBoolean("parametros_focada", false)
+        focusBlock = (prefs.safeLong("bloco_foco", 1L).toInt())
+            .coerceIn(0, 5)
         languageChoice = prefs.safeString("idioma", "sistema")
             ?.takeIf { it in setOf("sistema", "pt", "en", "es") }
             ?: "sistema"
@@ -287,6 +375,7 @@ class MainActivity : Activity() {
         window.decorView.postDelayed({
             if (!destroying) showSavedCrashIfAny()
         }, 350)
+        handleShortcutIntent(intent)
         maybeCheckUpdate()
         // Abrir o app reconecta no último pedal e lê sozinho,
         // sem passar por Ajustes e sem botão de testar leitura.
@@ -314,6 +403,19 @@ class MainActivity : Activity() {
                     Toast.LENGTH_LONG,
                 ).show()
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null) handleShortcutIntent(intent)
+    }
+
+    /** Atalho por função: pedal, guitarra ou presets. */
+    private fun handleShortcutIntent(intent: Intent?) {
+        when (intent?.getStringExtra("atalho")) {
+            "presets" -> if (tab != "Presets") goTab("Presets")
+            "pedal" -> if (tab != "Pedal") goTab("Pedal")
         }
     }
 
@@ -378,7 +480,35 @@ class MainActivity : Activity() {
         if (next == tab) return
         tabHistory.add(tab)
         tab = next
+        animateNextRender = true
         render()
+    }
+
+    /** Conectado de verdade ou demonstração: barra completa. */
+    private fun connectedLike(): Boolean =
+        demo || (source == Source.PEDAL && identity.isNotBlank())
+
+    /**
+     * Barra inteligente: desconectado só Conectar e Ajustes, sem
+     * presets; conectado Pedal, Presets, Biblioteca e Ajustes.
+     */
+    private fun navItems(): List<String> = if (connectedLike()) {
+        listOf("Pedal", "Presets", "Biblioteca", "Ajustes")
+    } else {
+        listOf("Conectar", "Ajustes")
+    }
+
+    private fun navTap(name: String) {
+        if (name == "Conectar") {
+            if (tab != "Pedal") {
+                tabHistory.add(tab)
+                tab = "Pedal"
+                animateNextRender = true
+            }
+            connectFlow()
+        } else {
+            goTab(name)
+        }
     }
 
     /** Demonstração só por botão explícito em Ajustes. */
@@ -617,30 +747,29 @@ class MainActivity : Activity() {
             val b = bounds
             if (b.width() <= 0 || b.height() <= 0) return
             try {
-            if (oled) {
-                paint.shader = null
-                paint.color = Color.BLACK
+                if (oled || !focada) {
+                    // Palco limpo é fundo plano e arejado, sem
+                    // brilho. OLED é preto puro nas duas.
+                    paint.shader = null
+                    paint.color = pal.bg
+                    canvas.drawRect(b, paint)
+                    return
+                }
+                // Focada escura e clara: brilho radial contido
+                // no topo, como na prévia F.
+                paint.shader = RadialGradient(
+                    b.width() / 2f,
+                    0f,
+                    maxOf(1f, maxOf(b.width(), b.height()) * 1.1f),
+                    intArrayOf(pal.bgTop, pal.bg, pal.bg),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
                 canvas.drawRect(b, paint)
-                return
-            }
-            paint.shader = RadialGradient(
-                b.width() / 2f,
-                0f,
-                maxOf(1f, maxOf(b.width(), b.height()) * 1.1f),
-                intArrayOf(
-                    Color.parseColor("#2A1214"),
-                    Color.parseColor("#171114"),
-                    Color.parseColor("#0D0A0C"),
-                ),
-                floatArrayOf(0f, 0.55f, 1f),
-                Shader.TileMode.CLAMP,
-            )
-            canvas.drawRect(b, paint)
             } catch (_: Throwable) {
-                // Desenho de fundo nunca derruba a tela.
                 try {
                     paint.shader = null
-                    paint.color = Color.BLACK
+                    paint.color = pal.bg
                     canvas.drawRect(b, paint)
                 } catch (_: Throwable) {
                 }
@@ -668,10 +797,8 @@ class MainActivity : Activity() {
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = dp(1).toFloat()
-            color = Color.argb(51, 255, 255, 255)
         }
         private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = paper
             strokeWidth = dp(3).toFloat()
             strokeCap = Paint.Cap.ROUND
         }
@@ -684,13 +811,15 @@ class MainActivity : Activity() {
             val c = width / 2f
             val r = c - dp(6)
             val rect = RectF(c - r, c - r, c + r, c + r)
-            arc.color = Color.argb(38, 255, 255, 255)
+            arc.color = pal.line
             canvas.drawArc(rect, 135f, 270f, false, arc)
             arc.color = red
             canvas.drawArc(rect, 135f, 270f * fraction.coerceIn(0f, 1f), false, arc)
-            body.color = if (oled) Color.BLACK else Color.parseColor("#1C1215")
+            body.color = pal.card2
             canvas.drawCircle(c, c, r - dp(7), body)
-            if (oled) canvas.drawCircle(c, c, r - dp(7), ring)
+            ring.color = pal.line
+            canvas.drawCircle(c, c, r - dp(7), ring)
+            mark.color = paper
             val angle = Math.toRadians((135f + 270f * fraction.coerceIn(0f, 1f)).toDouble())
             val inner = r - dp(16)
             val outer = r - dp(9)
@@ -721,24 +850,69 @@ class MainActivity : Activity() {
             renderInternal()
             renderFailed = false
         } catch (e: Throwable) {
+            // Motivo gravado de verdade, de forma síncrona, antes
+            // da tela de segurança: etapa, aba, idioma, interface
+            // e pilha completa. Era aqui que o diagnóstico vinha
+            // vazio, com a linha curta agendada para um segundo
+            // depois e a cópia sem a falha guardada.
+            val stage = CrashCapture.lastStage()
+            try {
+                val report = DiagnosticGuard.formatRenderFailure(
+                    versionName = BuildConfig.VERSION_NAME,
+                    versionCode = BuildConfig.VERSION_CODE,
+                    atMillis = System.currentTimeMillis(),
+                    stage = stage,
+                    tab = tab,
+                    language = languageChoice,
+                    interfaceMode = interfaceMode,
+                    error = e,
+                )
+                CrashCapture.saveRenderFailure(report, stage)
+            } catch (_: Throwable) {
+            }
             try {
                 addDiagnostic("Erro ao desenhar a tela: ${e.message}")
+                saveDiagnosticNow()
             } catch (_: Throwable) {
             }
             if (!renderFailed) {
                 renderFailed = true
                 try {
-                    setContentView(
-                        text(
-                            "Algo falhou ao desenhar a tela. Feche e abra o TankFree, o diagnóstico guardou o motivo.",
-                            16f,
-                            paper,
-                        ).apply { setPadding(dp(24), dp(48), dp(24), dp(24)) },
-                    )
+                    setContentView(safetyScreen())
                 } catch (_: Throwable) {
                 }
             }
         }
+    }
+
+    /** Tela de segurança com saída: tentar de novo redesenha. */
+    private fun safetyScreen(): View {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = rounded(pal.bg, 0)
+            setPadding(dp(28), dp(48), dp(28), dp(28))
+        }
+        column.addView(
+            text(
+                "Algo falhou ao desenhar a tela. O motivo ficou " +
+                    "guardado no diagnóstico. Toque em tentar de " +
+                    "novo ou feche e abra o Tonka.",
+                16f,
+                paper,
+            ).apply { gravity = Gravity.CENTER },
+        )
+        column.addView(
+            bigButton("Tentar de novo", primary = true) {
+                renderFailed = false
+                render()
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(20), 0, 0) },
+        )
+        return column
     }
 
     /** Redesenho depois do gesto, nunca no meio do toque. */
@@ -766,11 +940,66 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Diálogo assíncrono nunca cai com a tela saindo. */
+    /**
+     * Diálogo assíncrono nunca cai com a tela saindo, e todo
+     * diálogo ganha X visível para fechar, com rótulo Fechar nos
+     * três idiomas e alvo de 48dp, sem depender só de voltar ou
+     * tocar fora.
+     */
     private fun AlertDialog.Builder.showSafely(): AlertDialog? {
         if (destroying || isFinishing || isDestroyed) return null
         return try {
-            show()
+            val dialog = show()
+            try {
+                // Diálogo na paleta do tema escolhido, não no tema
+                // do sistema: texto nunca some no fundo errado.
+                dialog.window?.setBackgroundDrawable(
+                    rounded(pal.card, 24, pal.line),
+                )
+                fun paint(view: View) {
+                    when (view) {
+                        is EditText -> {
+                            view.setTextColor(paper)
+                            view.setHintTextColor(muted)
+                        }
+                        is Button -> view.setTextColor(redSoft)
+                        is TextView -> view.setTextColor(paper)
+                    }
+                    if (view is ViewGroup) {
+                        for (i in 0 until view.childCount) {
+                            paint(view.getChildAt(i))
+                        }
+                    }
+                }
+                dialog.window?.decorView?.let { paint(it) }
+            } catch (_: Throwable) {
+            }
+            try {
+                val decor = dialog.window?.decorView as? FrameLayout
+                if (decor != null) {
+                    val close = text("✕", 17f, paper, bold = true).apply {
+                        gravity = Gravity.CENTER
+                        contentDescription = I18n.tr("Fechar")
+                        background = rounded(altBg, 999, cardLine)
+                        minWidth = dp(48)
+                        minHeight = dp(48)
+                        setPadding(dp(12), dp(12), dp(12), dp(12))
+                        setOnClickListener { dialog.dismiss() }
+                    }
+                    decor.addView(
+                        close,
+                        FrameLayout.LayoutParams(
+                            dp(48),
+                            dp(48),
+                            Gravity.TOP or Gravity.END,
+                        ).apply { setMargins(0, dp(6), dp(6), 0) },
+                    )
+                }
+            } catch (_: Throwable) {
+                // X é reforço: o diálogo continua fechando pelos
+                // botões e pelo voltar mesmo se o enfeite falhar.
+            }
+            dialog
         } catch (e: Throwable) {
             try {
                 addDiagnostic("Erro ao mostrar diálogo: ${e.message}")
@@ -780,14 +1009,39 @@ class MainActivity : Activity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun renderInternal() {
         // Callback atrasado depois de fechar o app não redesenha
         // janela morta nem vira crash.
         if (destroying) return
-        // No preto OLED as barras do sistema ficam pretas puras.
-        // No escuro normal, transparentes sobre o brilho do fundo.
+        // Barras do sistema transparentes sobre o fundo do tema,
+        // sem faixa preta: ícones escuros no claro, claros no
+        // escuro, e preto puro só no OLED.
         window.statusBarColor = if (oled) Color.BLACK else Color.TRANSPARENT
-        window.navigationBarColor = if (oled) Color.BLACK else Color.TRANSPARENT
+        window.navigationBarColor =
+            if (oled) Color.BLACK else Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 30) {
+            val controller = window.insetsController
+            val lightBars =
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            controller?.setSystemBarsAppearance(
+                if (lightTheme) lightBars else 0,
+                lightBars,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            var flags = window.decorView.systemUiVisibility
+            flags = if (lightTheme) {
+                flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                    View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            } else {
+                flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv() and
+                    View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+            }
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = flags
+        }
         val frame = FrameLayout(this).apply { background = StageBackground() }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -865,15 +1119,23 @@ class MainActivity : Activity() {
             }
             if (wide()) {
                 column.setPadding(
-                    dp(28),
+                    dp(if (focada) 36 else 28),
                     top + dp(20),
-                    right + dp(28),
+                    right + dp(if (focada) 36 else 28),
                     bottom + dp(28),
                 )
             } else {
                 // Respiro para o fim da rolagem passar da barra
                 // flutuante: altura dela, margem de baixo e folga.
-                column.setPadding(dp(20), top + dp(14), dp(20), bottom + dp(118))
+                // Palco limpo respira mais nas laterais, 22dp, e a
+                // Focada usa 30dp, como nas prévias.
+                val side = if (focada) 30 else 22
+                column.setPadding(
+                    dp(side),
+                    top + dp(14),
+                    dp(side),
+                    bottom + dp(128),
+                )
                 floatingNav?.let { nav ->
                     val lp = nav.layoutParams as FrameLayout.LayoutParams
                     lp.bottomMargin = bottom + dp(14)
@@ -893,6 +1155,15 @@ class MainActivity : Activity() {
         }
         root = frame
         setContentView(frame)
+        if (animateNextRender) {
+            // Transição suave ao trocar de aba, idioma, interface
+            // ou aparência, sem atrasar a navegação.
+            animateNextRender = false
+            column.alpha = 0f
+            column.translationY = dp(14).toFloat()
+            column.animate().alpha(1f).translationY(0f)
+                .setDuration(320).start()
+        }
     }
 
     private var railPadding: ((Int, Int, Int) -> Unit)? = null
@@ -902,37 +1173,54 @@ class MainActivity : Activity() {
         val rail = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = rounded(if (oled) Color.BLACK else Color.argb(150, 13, 10, 12), 0)
+            background = rounded(pal.bar, 0, pal.line)
             setPadding(dp(12), dp(24), dp(12), dp(24))
         }
         railPadding = { top, bottom, left ->
             rail.setPadding(left + dp(12), top + dp(24), dp(12), bottom + dp(24))
         }
-        val logo = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+        if (!focada) {
+            rail.addView(LogoView(42))
+            rail.addView(View(this), LinearLayout.LayoutParams(1, dp(10)))
         }
-        logo.addView(text("Tank", 19f, paper, bold = true))
-        logo.addView(text("Free", 19f, red, bold = true))
-        rail.addView(logo)
+        rail.addView(text("Tonka", 19f, paper, bold = true))
         rail.addView(View(this), LinearLayout.LayoutParams(1, dp(28)))
-        for (name in listOf("Pedal", "Presets", "Biblioteca", "Ajustes")) {
-            val active = tab == name
-            val item = text(
-                name,
-                14f,
-                if (active) Color.WHITE else navInactive,
-                bold = active,
-            ).apply {
+        val items = navItems()
+        for (name in items) {
+            val active = tab == name || (name == "Conectar" && tab == "Pedal")
+            val fg = if (active) Color.WHITE else navInactive
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = rounded(
-                    if (active) red else blockBg,
-                    16,
-                    if (active) null else altStroke,
-                )
-                setPadding(dp(6), dp(14), dp(6), dp(14))
-                setOnClickListener { goTab(name) }
+                background = if (active) {
+                    rounded(red, if (focada) 18 else 999)
+                } else {
+                    null
+                }
+                setPadding(dp(6), dp(12), dp(6), dp(12))
+                minimumHeight = dp(48)
+                contentDescription = I18n.tr(name)
+                isSelected = active
+                setOnClickListener { navTap(name) }
+                if (name !in prevNavIds && prevNavIds.isNotEmpty()) {
+                    alpha = 0f
+                    translationY = dp(12).toFloat()
+                    animate().alpha(1f).translationY(0f)
+                        .setDuration(450).start()
+                }
             }
+            item.addView(
+                NavIconView(name, fg),
+                LinearLayout.LayoutParams(dp(24), dp(24)).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                },
+            )
+            item.addView(
+                text(name, 12f, fg, bold = active).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(3), 0, 0)
+                },
+            )
             rail.addView(
                 item,
                 LinearLayout.LayoutParams(
@@ -941,16 +1229,50 @@ class MainActivity : Activity() {
                 ).apply { setMargins(0, dp(5), 0, dp(5)) },
             )
         }
+        prevNavIds = items.toSet()
         rail.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
         rail.addView(
             text(
                 pillText(),
                 11f,
-                redPale,
+                if (connectedLike()) redSoft else muted,
                 bold = true,
             ).apply { gravity = Gravity.CENTER },
         )
         return rail
+    }
+
+    /** Logo do Palco limpo: círculo vermelho com botão giratório. */
+    private inner class LogoView(private val sizeDp: Int) : View(this) {
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+
+        override fun onMeasure(w: Int, h: Int) {
+            setMeasuredDimension(dp(sizeDp), dp(sizeDp))
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val c = width / 2f
+            fill.color = red
+            canvas.drawCircle(c, c, c, fill)
+            stroke.color = Color.WHITE
+            stroke.strokeWidth = dp(3).toFloat()
+            canvas.drawCircle(c, c, c * 0.55f, stroke)
+            canvas.drawLine(
+                c,
+                c,
+                c + c * 0.38f,
+                c - c * 0.38f,
+                stroke,
+            )
+            fill.color = Color.WHITE
+            canvas.drawCircle(c, c, dp(3).toFloat(), fill)
+        }
     }
 
     private fun pillText(): String = when {
@@ -972,34 +1294,85 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(14))
         }
-        val logoSize = if (wide()) 30f else 23f
-        val logo = text("Tank", logoSize, paper, bold = true)
-        val logoFree = text("Free", logoSize, red, bold = true)
-        row.addView(logo)
-        row.addView(logoFree)
-        row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        val connected = source == Source.PEDAL && identity.isNotBlank()
-        val pill = text(pillText(), 11f, if (connected) redPale else subText, bold = true).apply {
-            background = rounded(
-                when {
-                    oled -> Color.BLACK
-                    connected -> Color.argb(31, 230, 57, 70)
-                    else -> Color.argb(18, 255, 255, 255)
+        if (focada) {
+            // Focada: só ponto de estado e nome, sem enfeite.
+            val dot = View(this).apply {
+                background = rounded(
+                    if (connectedLike()) red else pal.faint,
+                    999,
+                )
+            }
+            row.addView(
+                dot,
+                LinearLayout.LayoutParams(dp(9), dp(9)).apply {
+                    setMargins(0, 0, dp(9), 0)
                 },
-                999,
-                if (connected) Color.argb(153, 230, 57, 70) else Color.argb(89, 255, 255, 255),
             )
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            row.addView(text("Tonka", 21f, paper, bold = true))
+            row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        } else {
+            // Palco limpo: logo circular, nome grande, subtítulo
+            // e pílula de estado à direita.
+            row.addView(LogoView(42))
+            val titles = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, 0, 0)
+            }
+            titles.addView(text("Tonka", 30f, paper, bold = true))
+            titles.addView(
+                text("Editor do Tank-G v2", 12.5f, muted).apply {
+                    setPadding(0, dp(3), 0, 0)
+                },
+            )
+            row.addView(titles)
+            row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            val connected = connectedLike()
+            val pill = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(
+                    pal.card,
+                    999,
+                    if (connected) red else pal.line,
+                )
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+            }
+            pill.addView(
+                View(this).apply {
+                    background = rounded(
+                        when {
+                            connected -> red
+                            reconnecting -> Color.parseColor("#F5A623")
+                            else -> pal.faint
+                        },
+                        999,
+                    )
+                },
+                LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+                    setMargins(0, 0, dp(7), 0)
+                },
+            )
+            pill.addView(
+                text(
+                    pillText(),
+                    12f,
+                    if (connected) paper else muted,
+                    bold = true,
+                ),
+            )
+            row.addView(pill)
         }
-        row.addView(pill)
         if (demo) {
             // Saída da demonstração sempre visível no topo, no
-            // celular e no tablet, nos dois modos escuros.
+            // celular e no tablet, nas duas interfaces.
             val exit = text("Sair da demonstração", 12f, Color.WHITE, bold = true)
                 .apply {
                     background = rounded(red, 999)
-                    setPadding(dp(12), dp(7), dp(12), dp(7))
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    minimumHeight = dp(48)
+                    gravity = Gravity.CENTER
                     contentDescription = I18n.tr("Sair da demonstração")
                     setOnClickListener { closeDemo() }
                 }
@@ -1052,6 +1425,14 @@ class MainActivity : Activity() {
             fun dot(x: Float, y: Float, rad: Float) =
                 canvas.drawCircle(x * u, y * u, rad * u, fill)
             when (name) {
+                "Conectar" -> {
+                    // Bluetooth simples.
+                    line(7f, 8f, 17f, 16f)
+                    line(17f, 8f, 7f, 16f)
+                    line(12f, 4f, 17f, 8f)
+                    line(12f, 20f, 17f, 16f)
+                    line(12f, 4f, 12f, 20f)
+                }
                 "Pedal" -> {
                     // Caixinha do pedal com dois botões e o footswitch.
                     r(5f, 3f, 19f, 21f, 3f)
@@ -1072,59 +1453,70 @@ class MainActivity : Activity() {
                     line(9f, 3f, 9f, 21f)
                 }
                 else -> {
-                    // Ajustes: três controles deslizantes.
-                    line(4f, 7f, 20f, 7f)
-                    line(4f, 12f, 20f, 12f)
-                    line(4f, 17f, 20f, 17f)
-                    dot(15f, 7f, 2.2f)
-                    dot(9f, 12f, 2.2f)
-                    dot(16f, 17f, 2.2f)
+                    // Ajustes: engrenagem simples das prévias.
+                    canvas.drawCircle(12f * u, 12f * u, 3.2f * u, stroke)
+                    line(12f, 3f, 12f, 6f)
+                    line(12f, 18f, 12f, 21f)
+                    line(3f, 12f, 6f, 12f)
+                    line(18f, 12f, 21f, 12f)
+                    line(5.6f, 5.6f, 7.7f, 7.7f)
+                    line(16.3f, 16.3f, 18.4f, 18.4f)
+                    line(18.4f, 5.6f, 16.3f, 7.7f)
+                    line(7.7f, 16.3f, 5.6f, 18.4f)
                 }
             }
         }
     }
 
     /**
-     * Barra flutuante do celular: pílula preta de vidro fosco solta
-     * das bordas laterais e de baixo, com sombra e borda vermelha
-     * discreta. Ícone e nome em cada aba, ativa em vermelho com
-     * texto branco, inativas apagadas.
+     * Barra flutuante inteligente do celular: desconectado só
+     * Conectar e Ajustes, conectado as quatro abas, item novo
+     * entrando com animação suave. Palco limpo clara e arejada,
+     * Focada preta e vermelha contida, OLED só no contorno.
      */
     private fun bottomNav(): View {
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            background = rounded(
-                if (oled) Color.BLACK else Color.argb(235, 20, 12, 14),
-                32,
-                if (oled) Color.argb(128, 230, 57, 70) else Color.argb(115, 230, 57, 70),
-            )
+            background = rounded(pal.bar, 999, pal.line)
             elevation = if (oled) 0f else dp(14).toFloat()
             clipToOutline = true
-            setPadding(dp(8), dp(7), dp(8), dp(7))
+            setPadding(dp(7), dp(7), dp(7), dp(7))
         }
-        for (name in listOf("Pedal", "Presets", "Biblioteca", "Ajustes")) {
-            val active = tab == name
+        val items = navItems()
+        for (name in items) {
+            val active = tab == name || (name == "Conectar" && tab == "Pedal")
             val fg = if (active) Color.WHITE else navInactive
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 background = if (active) rounded(red, 999) else null
-                setPadding(dp(4), dp(6), dp(4), dp(6))
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                minimumHeight = dp(48)
                 contentDescription = I18n.tr(name)
                 isSelected = active
-                setOnClickListener { goTab(name) }
+                setOnClickListener { navTap(name) }
+                if (name !in prevNavIds && prevNavIds.isNotEmpty()) {
+                    alpha = 0f
+                    translationY = dp(12).toFloat()
+                    scaleX = 0.82f
+                    scaleY = 0.82f
+                    animate().alpha(1f).translationY(0f)
+                        .scaleX(1f).scaleY(1f)
+                        .setDuration(500).start()
+                }
             }
             item.addView(
                 NavIconView(name, fg),
-                LinearLayout.LayoutParams(dp(24), dp(24)).apply {
+                LinearLayout.LayoutParams(dp(22), dp(22)).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
                 },
             )
             item.addView(
-                text(name, 11f, fg, bold = active).apply {
+                text(name, 12f, fg, bold = true).apply {
                     gravity = Gravity.CENTER
-                    setPadding(0, dp(2), 0, 0)
+                    setPadding(0, dp(3), 0, 0)
+                    maxLines = 1
                 },
             )
             nav.addView(
@@ -1136,53 +1528,118 @@ class MainActivity : Activity() {
                 ).apply { setMargins(dp(2), 0, dp(2), 0) },
             )
         }
+        prevNavIds = items.toSet()
         val lp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM,
-        ).apply { setMargins(dp(16), 0, dp(16), dp(14)) }
+        ).apply { setMargins(dp(16), 0, dp(16), dp(16)) }
         nav.layoutParams = lp
         return nav
     }
 
+    /** Chave liga e desliga das prévias, alvo de 48dp. */
+    private inner class SwitchView(
+        private val on: Boolean,
+        private val focadaSize: Boolean,
+    ) : View(this) {
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+
+        override fun onMeasure(w: Int, h: Int) {
+            setMeasuredDimension(dp(52), dp(48))
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val trackW = dp(if (focadaSize) 52 else 40).toFloat()
+            val trackH = dp(if (focadaSize) 30 else 23).toFloat()
+            val left = (width - trackW) / 2f
+            val top = (height - trackH) / 2f
+            fill.color = if (on) red else pal.line
+            canvas.drawRoundRect(
+                RectF(left, top, left + trackW, top + trackH),
+                trackH / 2f,
+                trackH / 2f,
+                fill,
+            )
+            val knobR = trackH / 2f - dp(3)
+            val cx = if (on) {
+                left + trackW - dp(3) - knobR
+            } else {
+                left + dp(3) + knobR
+            }
+            fill.color = Color.WHITE
+            canvas.drawCircle(cx, height / 2f, knobR, fill)
+        }
+    }
+
     private fun presetCard(): View {
+        // Palco limpo: cartão plano branco, selo circular do
+        // banco e slot, nome, metadados e faixa de alterado com
+        // desfazer dentro do cartão, como na prévia C.
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = if (oled) {
-                rounded(Color.BLACK, 24, Color.argb(115, 230, 57, 70))
-            } else {
-                GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(Color.argb(56, 230, 57, 70), Color.argb(10, 255, 255, 255)),
-                ).apply {
-                    cornerRadius = dp(24).toFloat()
-                    setStroke(dp(1), cardLine)
-                }
-            }
-            setPadding(dp(18), dp(18), dp(18), dp(18))
+            background = rounded(pal.card, 20, pal.line)
+            elevation = if (oled || focada) 0f else dp(2).toFloat()
+            setPadding(dp(22), dp(22), dp(22), dp(22))
+            if (source == Source.MEMORIA) alpha = 0.75f
         }
-        val kicker = if (source == Source.MEMORIA) {
-            if (lastReadAt <= 0L) {
-                "ÚLTIMO PRESET LIDO · em leitura anterior"
-            } else {
-                "ÚLTIMO PRESET LIDO · em " +
-                    lastReadWhen().uppercase(I18n.locale())
-            }
-        } else {
-            "PRESET %s".format(slotLabel(slotIndex))
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
         }
-        card.addView(
-            text(
-                kicker,
-                11f,
-                redSoft,
-                bold = true,
-                spacing = 0.16f,
-            ),
+        head.addView(
+            text(slotLabel(slotIndex), 19f, redSoft, bold = true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(
+                    if (lightTheme) {
+                        Color.argb(23, 224, 35, 46)
+                    } else {
+                        Color.argb(36, 224, 35, 46)
+                    },
+                    999,
+                    red,
+                )
+                minWidth = dp(52)
+                minHeight = dp(52)
+            },
+            LinearLayout.LayoutParams(dp(52), dp(52)),
         )
-        card.addView(text(presetName, if (wide()) 42f else 31f, paper, bold = true).apply {
-            setPadding(0, dp(5), 0, dp(4))
-        })
+        val titles = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, 0, 0)
+        }
+        if (source == Source.MEMORIA) {
+            titles.addView(
+                text(
+                    if (lastReadAt <= 0L) {
+                        "ÚLTIMO PRESET LIDO · em leitura anterior"
+                    } else {
+                        "ÚLTIMO PRESET LIDO · em " +
+                            lastReadWhen().uppercase(I18n.locale())
+                    },
+                    11f,
+                    redSoft,
+                    bold = true,
+                    spacing = 0.12f,
+                ),
+            )
+        }
+        titles.addView(
+            text(presetName, 21f, paper, bold = true).apply {
+                setPadding(0, dp(2), 0, dp(4))
+            },
+        )
+        val ampIndex = PresetGuard.normalize(presetBytes)[5]
+            .coerceIn(0, 8)
+        val cabIndex = PresetGuard.normalize(presetBytes)[17]
+            .coerceIn(0, 8)
+        val meta = "Preset atual · Banco ${slotIndex / 4 + 1}, " +
+            "slot ${'A' + (slotIndex % 4)}\n" +
+            "Amp ${ampIndex + 1} ${ampNames[ampIndex]} · " +
+            "Cab $cabIndex ${cabNames[cabIndex]}"
+        titles.addView(text(meta, 13f, muted))
         val sub = when (source) {
             Source.MEMORIA ->
                 "Preset %s, lido do seu pedal. É memória, não o estado atual. Salvar no pedal só depois de reconectar."
@@ -1202,7 +1659,67 @@ class MainActivity : Activity() {
                     "Lido do pedal. Backup automático antes de gravar."
                 }
         }
-        card.addView(text(sub, 13f, subText))
+        titles.addView(
+            text(sub, 13f, subText).apply {
+                setPadding(0, dp(6), 0, 0)
+            },
+        )
+        head.addView(
+            titles,
+            LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f,
+            ),
+        )
+        card.addView(head)
+        if (dirty() && source != Source.MEMORIA &&
+            source != Source.DESCONECTADO
+        ) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(
+                    if (lightTheme) {
+                        Color.argb(23, 224, 35, 46)
+                    } else {
+                        Color.argb(36, 224, 35, 46)
+                    },
+                    15,
+                    red,
+                )
+                setPadding(dp(13), dp(6), dp(8), dp(6))
+            }
+            row.addView(
+                text(
+                    "Alterado, ainda não gravado no pedal.",
+                    13.5f,
+                    paper,
+                    bold = true,
+                ),
+                LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f,
+                ),
+            )
+            row.addView(
+                text("Desfazer", 13.5f, redSoft, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    minimumHeight = dp(48)
+                    setPadding(dp(12), dp(12), dp(12), dp(12))
+                    contentDescription = I18n.tr("Desfazer")
+                    setOnClickListener { undoEdits() }
+                },
+            )
+            card.addView(
+                row,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, dp(14), 0, 0) },
+            )
+        }
         return card
     }
 
@@ -1318,16 +1835,16 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = rounded(blockBg, 20, if (oled) Color.argb(46, 255, 255, 255) else Color.argb(31, 255, 255, 255))
+            background = rounded(pal.card, 20, pal.line)
             if (wide()) {
-                setPadding(dp(14), dp(18), dp(14), dp(18))
+                setPadding(dp(10), dp(18), dp(10), dp(14))
             } else {
-                setPadding(dp(10), dp(12), dp(10), dp(12))
+                setPadding(dp(6), dp(18), dp(6), dp(14))
             }
             alpha = if (off) 0.45f else 1f
         }
-        box.addView(text(block.title, if (wide()) 15f else 12f, paper, bold = true, spacing = 0.08f))
-        val labelView = text(block.label, if (wide()) 14f else 11f, redSoft).apply {
+        box.addView(text(block.title, 12f, muted, bold = true, spacing = 0.09f))
+        val labelView = text(block.label, 11.5f, pal.faint).apply {
             setPadding(dp(6), dp(2), dp(6), dp(4))
             gravity = Gravity.CENTER
             isClickable = true
@@ -1344,8 +1861,35 @@ class MainActivity : Activity() {
             }
         }
         box.addView(labelView)
-        val knob = KnobView(block.fraction, if (wide()) 76 else 52)
+        val knob = KnobView(block.fraction, if (wide()) 100 else 84)
         box.addView(knob)
+        if (block.switchIndex != null) {
+            val switchIndex = block.switchIndex
+            val isOn = PresetGuard.normalize(presetBytes)[switchIndex] != 0
+            box.addView(
+                SwitchView(isOn, focadaSize = false).apply {
+                    contentDescription = I18n.tr(
+                        "${block.title} " +
+                            if (isOn) "ligado" else "desligado",
+                    )
+                    setOnClickListener {
+                        if (source != Source.MEMORIA &&
+                            source != Source.DESCONECTADO
+                        ) {
+                            presetBytes =
+                                PresetGuard.normalize(presetBytes)
+                            presetBytes[switchIndex] =
+                                if (presetBytes[switchIndex] == 0) 1 else 0
+                            sendLive(switchIndex = switchIndex)
+                            postRender()
+                        }
+                    }
+                },
+                LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                },
+            )
+        }
         var startX = 0f
         var startY = 0f
         var startValue = 0
@@ -1630,7 +2174,7 @@ class MainActivity : Activity() {
                 bold = true,
             ).apply {
                 gravity = Gravity.CENTER
-                background = rounded(if (on) red else blockBg, 14, if (on) null else altStroke)
+                background = rounded(if (on) red else pal.card, 18, if (on) null else pal.line)
                 setPadding(0, if (wide()) dp(18) else dp(11), 0, if (wide()) dp(18) else dp(11))
                 setOnClickListener { selectSlot(i) }
             }
@@ -1706,71 +2250,166 @@ class MainActivity : Activity() {
         return actions
     }
 
-    /** Cartão honesto de conexão, sem preset inventado. */
+    /**
+     * Desenho do Tank-G v2 desconectado. Palco limpo: pedal
+     * branco com footswitches vermelhos. Focada: só contorno.
+     */
+    private inner class PedalDrawingView(
+        private val connectedGlow: Boolean,
+    ) : View(this) {
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+
+        override fun onMeasure(w: Int, h: Int) {
+            val widthDp = if (wide()) 340 else 300
+            setMeasuredDimension(dp(widthDp), dp(widthDp * 19 / 32))
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val u = w / 320f
+            fun rr(
+                x: Float, y: Float, x2: Float, y2: Float, r: Float,
+                paint: Paint,
+            ) = canvas.drawRoundRect(
+                RectF(x * u, y * u, x2 * u, y2 * u),
+                r * u, r * u, paint,
+            )
+            if (focada) {
+                stroke.color = pal.faint
+                stroke.strokeWidth = 2.5f * u
+                rr(30f, 34f, 290f, 156f, 20f, stroke)
+                for (x in listOf(74f, 128f, 182f, 236f)) {
+                    canvas.drawCircle(x * u, 72f * u, 15f * u, stroke)
+                }
+                fill.color = red
+                canvas.drawCircle(268f * u, 58f * u, 5f * u, fill)
+                for (x in listOf(56f, 134f, 212f)) {
+                    rr(x, 116f, x + 58f, 134f, 9f, stroke)
+                }
+                return
+            }
+            // Corpo branco do pedal sobre o fundo arejado.
+            fill.color = if (lightTheme) {
+                Color.WHITE
+            } else {
+                pal.card2
+            }
+            rr(24f, 38f, 296f, 168f, 22f, fill)
+            stroke.color = pal.line
+            stroke.strokeWidth = 1.6f * u
+            rr(24f, 38f, 296f, 168f, 22f, stroke)
+            for (x in listOf(70f, 118f, 166f, 214f)) {
+                fill.color = if (lightTheme) Color.WHITE else pal.card
+                canvas.drawCircle(x * u, 66f * u, 13f * u, fill)
+                stroke.color = pal.faint
+                stroke.strokeWidth = 2f * u
+                canvas.drawCircle(x * u, 66f * u, 13f * u, stroke)
+                stroke.color = muted
+                canvas.drawLine(
+                    x * u, 66f * u, (x + 7f) * u, 57f * u, stroke,
+                )
+            }
+            fill.color = Color.parseColor("#26221F")
+            rr(238f, 52f, 272f, 78f, 5f, fill)
+            label.color = if (connectedGlow) red else pal.faint
+            label.textSize = 13f * u
+            canvas.drawText("B2", 255f * u, 70f * u, label)
+            fill.color = if (connectedGlow) red else pal.faint
+            canvas.drawCircle(52f * u, 66f * u, 5f * u, fill)
+            label.color = pal.faint
+            label.textSize = 12f * u
+            canvas.drawText("TANK-G v2", 160f * u, 112f * u, label)
+            for ((i, x) in listOf(78f, 160f, 242f).withIndex()) {
+                fill.color = if (lightTheme) Color.WHITE else pal.card
+                canvas.drawCircle(x * u, 132f * u, 21f * u, fill)
+                stroke.color = pal.faint
+                stroke.strokeWidth = 2.2f * u
+                canvas.drawCircle(x * u, 132f * u, 21f * u, stroke)
+                fill.color = red
+                fill.alpha = if (i == 1 && connectedGlow) 255 else 70
+                canvas.drawCircle(x * u, 132f * u, 12.5f * u, fill)
+                fill.alpha = 255
+                label.textSize = 11f * u
+                canvas.drawText(
+                    "ABC"[i].toString(),
+                    x * u,
+                    166f * u,
+                    label,
+                )
+            }
+        }
+    }
+
+    /** Tela honesta de conexão, sem preset inventado. */
     private fun disconnectedCard(): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = if (oled) {
-                rounded(Color.BLACK, 24, Color.argb(115, 230, 57, 70))
-            } else {
-                GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(Color.argb(56, 230, 57, 70), Color.argb(10, 255, 255, 255)),
-                ).apply {
-                    cornerRadius = dp(24).toFloat()
-                    setStroke(dp(1), cardLine)
-                }
-            }
-            setPadding(dp(20), dp(20), dp(20), dp(20))
+            setPadding(dp(4), dp(8), dp(4), dp(4))
         }
-        val kicker = when {
-            reconnecting -> "RECONECTANDO"
-            permissionNeeded -> "PERMISSÃO DE BLUETOOTH"
-            else -> "SEM PEDAL"
-        }
+        card.addView(
+            PedalDrawingView(connectedGlow = reconnecting).apply {
+                contentDescription = "Tank-G v2"
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL },
+        )
         val title = when {
             reconnecting -> "Reconectando no ${lastPedalLabel()}"
             permissionNeeded -> "Falta permissão de Bluetooth"
-            lastPedalAddress.isNotBlank() -> "Nenhum pedal conectado"
             else -> "Nenhum pedal conectado"
         }
         val body = when {
             reconnecting ->
                 "Procurando o último pedal por tempo limitado. " +
-                    "Ao conectar, o TankFree lê o preset atual e os 36 sozinho."
+                    "Ao conectar, o Tonka lê o preset atual e os 36 sozinho."
             permissionNeeded ->
-                "O Android precisa da sua permissão para o TankFree " +
+                "O Android precisa da sua permissão para o Tonka " +
                     "procurar e conectar no pedal. Toque abaixo para " +
                     "permitir, sem sair desta tela."
+            focada -> null
             lastPedalAddress.isNotBlank() ->
                 "Último pedal: ${lastPedalLabel()}. Toque em reconectar " +
                     "e a leitura acontece sozinha ao conectar. " +
                     "A biblioteca continua funcionando sem o pedal."
             else ->
-                "Ligue o Tank-G v2, feche o app oficial e toque em procurar. " +
-                    "Ao conectar, a leitura acontece sozinha. " +
-                    "A biblioteca continua funcionando sem o pedal."
+                "Conecte o Tank-G v2 para ler o preset atual e os " +
+                    "36 guardados. Nada aqui é inventado sem o pedal."
         }
-        card.addView(
-            text(kicker, 11f, redSoft, bold = true, spacing = 0.16f).apply {
-                gravity = Gravity.CENTER
-            },
-        )
-        card.addView(
-            text(
-                title,
-                if (wide()) 36f else 27f,
-                paper,
-                bold = true,
-            ).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(8), 0, dp(8))
-            },
-        )
-        card.addView(
-            text(body, 13f, subText).apply { gravity = Gravity.CENTER },
-        )
+        if (!focada || reconnecting || permissionNeeded) {
+            card.addView(
+                text(
+                    title,
+                    if (focada) 21f else 27f,
+                    paper,
+                    bold = true,
+                ).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(14), 0, dp(8))
+                },
+            )
+        }
+        if (body != null) {
+            card.addView(
+                text(body, 14.5f, muted).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(dp(12), 0, dp(12), 0)
+                },
+            )
+        }
         if (bleState.isNotBlank() && !reconnecting &&
             bleState != "Desconectado" && !permissionNeeded
         ) {
@@ -1781,14 +2420,54 @@ class MainActivity : Activity() {
                 },
             )
         }
+        val connectLabel = if (focada && !permissionNeeded &&
+            !reconnecting
+        ) {
+            "Conectar"
+        } else {
+            reconnectButtonLabel()
+        }
         card.addView(
-            bigButton(reconnectButtonLabel(), primary = true) {
+            bigButton(connectLabel, primary = true) {
                 connectFlow()
-            }.apply { isEnabled = !reconnecting },
+            }.apply {
+                isEnabled = !reconnecting
+                if (focada) {
+                    textSize = 17f
+                    setPadding(dp(58), dp(17), dp(58), dp(17))
+                }
+            },
+            LinearLayout.LayoutParams(
+                if (focada) {
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                } else {
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                },
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setMargins(0, dp(24), 0, 0)
+            },
         )
-        card.addView(bigButton("Abrir a biblioteca", primary = false) {
-            goTab("Biblioteca")
-        })
+        if (!focada) {
+            card.addView(bigButton("Abrir a biblioteca", primary = false) {
+                goTab("Biblioteca")
+            })
+        } else {
+            // A biblioteca continua acessível sem o pedal, como
+            // texto discreto, sem encher a tela focada.
+            card.addView(
+                text("Abrir a biblioteca", 14f, muted, bold = true)
+                    .apply {
+                        gravity = Gravity.CENTER
+                        minimumHeight = dp(48)
+                        setPadding(dp(16), dp(14), dp(16), dp(14))
+                        contentDescription =
+                            I18n.tr("Abrir a biblioteca")
+                        setOnClickListener { goTab("Biblioteca") }
+                    },
+            )
+        }
         return card
     }
 
@@ -1857,19 +2536,28 @@ class MainActivity : Activity() {
         byteIndex: Int,
         valueLabel: (Int) -> String = { it.toString() },
     ): View {
+        // Palco limpo: rótulo, controle e valor na mesma linha.
+        // Focada: rótulo e valor em cima, controle inteiro
+        // embaixo, como na prévia F.
         val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = if (focada) {
+                LinearLayout.VERTICAL
+            } else {
+                LinearLayout.HORIZONTAL
+            }
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(2))
+            setPadding(dp(4), dp(6), dp(4), dp(6))
         }
-        row.addView(
-            text(label, 13f, paper, bold = true),
-            LinearLayout.LayoutParams(dp(118), ViewGroup.LayoutParams.WRAP_CONTENT),
+        val labelView = text(
+            label,
+            14f,
+            if (focada) muted else paper,
+            bold = !focada,
         )
         presetBytes = PresetGuard.normalize(presetBytes)
         val value = text(
             valueLabel(presetBytes[byteIndex].coerceIn(0, 127)),
-            13f, redSoft, bold = true,
+            14f, if (focada) paper else redSoft, bold = true,
         )
             .apply {
                 gravity = Gravity.END
@@ -1952,14 +2640,52 @@ class MainActivity : Activity() {
                 }
             })
         }
-        row.addView(
-            bar,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        row.addView(
-            value,
-            LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
+        if (focada) {
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            head.addView(
+                labelView,
+                LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f,
+                ),
+            )
+            head.addView(value)
+            row.addView(head)
+            row.addView(
+                bar,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        } else {
+            row.addView(
+                labelView,
+                LinearLayout.LayoutParams(
+                    dp(124),
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+            row.addView(
+                bar,
+                LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f,
+                ),
+            )
+            row.addView(
+                value,
+                LinearLayout.LayoutParams(
+                    dp(44),
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
         return row
     }
 
@@ -2179,17 +2905,87 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Parâmetros completos do preset, edição ao vivo e gravação pelo caminho já provado. */
-    private fun parametersSection(): View {
+    private fun paramsOpen(): Boolean =
+        if (focada) paramsOpenFocada else paramsOpenPalco
+
+    private fun setParamsOpen(open: Boolean) {
+        if (focada) {
+            paramsOpenFocada = open
+            getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+                .putBoolean("parametros_focada", open).apply()
+        } else {
+            paramsOpenPalco = open
+            getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+                .putBoolean("parametros_palco", open).apply()
+        }
+    }
+
+    /**
+     * Parâmetros completos retráteis nas duas interfaces, com
+     * estado lembrado por interface. Título e seta abrem e
+     * fecham com animação suave. Edição ao vivo e gravação pelo
+     * caminho já provado, resto preservado byte a byte.
+     */
+    private fun parametersSection(includeExtras: Boolean): View {
+        val open = paramsOpen()
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(blockBg, 20, cardLine)
-            setPadding(dp(12), dp(12), dp(12), dp(12))
+            if (!focada) {
+                background = rounded(pal.card, 20, pal.line)
+                elevation = if (oled) 0f else dp(2).toFloat()
+                setPadding(dp(18), dp(14), dp(18), dp(14))
+            }
         }
-        column.addView(
-            text("Parâmetros", 16f, paper, bold = true)
-                .apply { setPadding(dp(4), 0, dp(4), dp(6)) },
-        )
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = if (focada) Gravity.CENTER else Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48)
+            contentDescription = I18n.tr("Parâmetros completos")
+            isClickable = true
+        }
+        if (focada) {
+            head.addView(
+                text("Parâmetros", 15f, muted, bold = true),
+            )
+            head.addView(
+                text(if (open) "▴" else "▾", 13f, muted).apply {
+                    setPadding(dp(8), 0, 0, 0)
+                },
+            )
+        } else {
+            val titles = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            titles.addView(
+                text("Parâmetros completos", 16.5f, paper, bold = true),
+            )
+            titles.addView(
+                text("Ganho, EQ e mixes do preset", 12.5f, muted)
+                    .apply { setPadding(0, dp(2), 0, 0) },
+            )
+            head.addView(
+                titles,
+                LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f,
+                ),
+            )
+            head.addView(
+                text(if (open) "▴" else "▾", 16f, muted).apply {
+                    gravity = Gravity.CENTER
+                    background = rounded(pal.card, 10, pal.line)
+                    minWidth = dp(48)
+                    minHeight = dp(48)
+                    setPadding(dp(12), dp(12), dp(12), dp(12))
+                },
+            )
+        }
+        column.addView(head)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (open) View.VISIBLE else View.GONE
+        }
         val chooseRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
@@ -2199,7 +2995,7 @@ class MainActivity : Activity() {
                     ampNames.getOrElse(presetBytes[5]) { "" },
             ) { chooseAmpCab() },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { setMargins(dp(4), 0, dp(4), dp(6)) },
+                .apply { setMargins(dp(4), dp(6), dp(4), dp(6)) },
         )
         chooseRow.addView(
             smallButton(
@@ -2211,26 +3007,28 @@ class MainActivity : Activity() {
                 },
             ) { chooseCab() },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { setMargins(dp(4), 0, dp(4), dp(6)) },
+                .apply { setMargins(dp(4), dp(6), dp(4), dp(6)) },
         )
-        column.addView(chooseRow)
-        column.addView(paramRow("Ganho", 6))
-        column.addView(paramRow("Agudo", 7))
-        column.addView(paramRow("Médio", 8))
-        column.addView(paramRow("Grave", 9))
-        column.addView(paramRow("Volume", 10))
-        column.addView(paramRow("Velocidade do Mod", 12))
-        column.addView(
+        body.addView(chooseRow)
+        body.addView(paramRow("Ganho", 6))
+        body.addView(paramRow("Agudo", 7))
+        body.addView(paramRow("Médio", 8))
+        body.addView(paramRow("Grave", 9))
+        body.addView(paramRow("Volume", 10))
+        body.addView(paramRow("Velocidade do Mod", 12))
+        body.addView(
             paramRow("Mix do Delay", 13) { raw ->
                 val names = listOf("analog", "tape", "dual")
                 val zone = PresetGuard.typedZone(raw)
                 "${names[zone]} ${PresetGuard.typedPosition(raw) + 1}"
             },
         )
-        column.addView(paramRow("Mix do Reverb", 16))
-        column.addView(ledRow())
-        pedalSwitchesRow()?.let { column.addView(it) }
-        column.addView(
+        body.addView(paramRow("Mix do Reverb", 16))
+        if (includeExtras) {
+            body.addView(ledRow())
+            pedalSwitchesRow()?.let { body.addView(it) }
+        }
+        body.addView(
             text(
                 "Nomes de amp e cab do manual do firmware 96, " +
                     "conferência ouvindo no pedal pendente. " +
@@ -2240,7 +3038,56 @@ class MainActivity : Activity() {
                 muted,
             ).apply { setPadding(dp(4), dp(8), dp(4), 0) },
         )
+        column.addView(body)
+        head.setOnClickListener {
+            val next = !paramsOpen()
+            setParamsOpen(next)
+            if (next) {
+                body.visibility = View.VISIBLE
+                body.alpha = 0f
+                body.translationY = -dp(8).toFloat()
+                body.animate().alpha(1f).translationY(0f)
+                    .setDuration(380).start()
+            } else {
+                body.animate().alpha(0f)
+                    .setDuration(220)
+                    .withEndAction {
+                        body.visibility = View.GONE
+                        body.alpha = 1f
+                    }
+                    .start()
+            }
+            // Seta acompanha sem redesenhar a tela inteira.
+            postRender()
+        }
         return column
+    }
+
+    /** Chips de LED, bypass e loopback do Palco limpo. */
+    private fun extrasChips(): View {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        column.addView(ledRow())
+        pedalSwitchesRow()?.let { column.addView(it) }
+        return column
+    }
+
+    private fun disconnectPedal() {
+        if (!::ble.isInitialized) return
+        ble.disconnect()
+        identity = ""
+        reconnecting = false
+        dropRetryUsed = true
+        if (!loadLastRead()) {
+            source = Source.DESCONECTADO
+        } else {
+            source = Source.MEMORIA
+        }
+        bleState = "Desconectado"
+        tab = "Pedal"
+        animateNextRender = true
+        render()
     }
 
     private fun chainHint(): View = text(
@@ -2248,6 +3095,403 @@ class MainActivity : Activity() {
         if (wide()) 14f else 12f,
         muted,
     ).apply { setPadding(dp(4), dp(8), dp(4), 0) }
+
+    private fun sectionTitle(label: String): View =
+        text(label, 13f, pal.faint, bold = true, spacing = 0.16f)
+            .apply { setPadding(dp(2), dp(28), dp(2), dp(12)) }
+
+    /**
+     * Interface Focada conectada: preset, cadeia em linha, um
+     * bloco em foco com botão grande, parâmetros retráteis e
+     * Salvar e Desfazer só quando há alteração. Sem alteração
+     * são 19 elementos contando topo e barra, como na prévia F.
+     */
+    private fun focusedPedal(column: LinearLayout) {
+        val blocks = blocks()
+        focusBlock = focusBlock.coerceIn(0, blocks.lastIndex)
+        val block = blocks[focusBlock]
+        val left = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = if (wide()) {
+                Gravity.START
+            } else {
+                Gravity.CENTER_HORIZONTAL
+            }
+        }
+        left.addView(
+            text(
+                presetName,
+                if (wide()) 42f else 34f,
+                paper,
+                bold = true,
+            ).apply {
+                gravity = if (wide()) Gravity.START else Gravity.CENTER
+                setPadding(0, dp(24), 0, 0)
+            },
+        )
+        left.addView(
+            text(
+                "BANCO ${slotLabel(slotIndex)}",
+                14f,
+                pal.faint,
+                bold = true,
+                spacing = 0.14f,
+            ).apply {
+                gravity = if (wide()) Gravity.START else Gravity.CENTER
+                setPadding(0, dp(8), 0, 0)
+            },
+        )
+        // Cadeia em linha: LED e nome, foco em vermelho.
+        val chain = LinearLayout(this).apply {
+            orientation = if (wide()) {
+                LinearLayout.VERTICAL
+            } else {
+                LinearLayout.HORIZONTAL
+            }
+            setPadding(0, dp(36), 0, 0)
+        }
+        for ((index, item) in blocks.withIndex()) {
+            val isOn = item.switchIndex == null ||
+                PresetGuard.normalize(presetBytes)[item.switchIndex] != 0
+            val isFocus = index == focusBlock
+            val cell = LinearLayout(this).apply {
+                orientation = if (wide()) {
+                    LinearLayout.HORIZONTAL
+                } else {
+                    LinearLayout.VERTICAL
+                }
+                gravity = Gravity.CENTER
+                minimumHeight = dp(48)
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                contentDescription = I18n.tr(item.title)
+                isSelected = isFocus
+                setOnClickListener {
+                    focusBlock = index
+                    getSharedPreferences("tankfree", MODE_PRIVATE)
+                        .edit().putLong("bloco_foco", index.toLong())
+                        .apply()
+                    render()
+                }
+            }
+            cell.addView(
+                View(this).apply {
+                    background = rounded(
+                        if (isOn) red else Color.TRANSPARENT,
+                        999,
+                        if (isOn) null else pal.faint,
+                    )
+                },
+                LinearLayout.LayoutParams(
+                    dp(if (isFocus) 12 else 8),
+                    dp(if (isFocus) 12 else 8),
+                ).apply {
+                    gravity = Gravity.CENTER
+                    if (wide()) setMargins(0, 0, dp(12), 0)
+                    else setMargins(0, 0, 0, dp(9))
+                },
+            )
+            cell.addView(
+                text(
+                    item.title.replace(" IR", ""),
+                    if (wide()) 16f else 12.5f,
+                    when {
+                        isFocus -> redSoft
+                        isOn -> paper
+                        else -> pal.faint
+                    },
+                    bold = true,
+                ).apply { gravity = Gravity.CENTER },
+            )
+            chain.addView(
+                cell,
+                if (wide()) {
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    )
+                } else {
+                    LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f,
+                    )
+                },
+            )
+        }
+        left.addView(chain)
+        if (source == Source.MEMORIA) {
+            left.addView(
+                text(
+                    "Último preset lido, é memória e não o estado " +
+                        "atual. Conecte para editar de verdade.",
+                    13.5f,
+                    muted,
+                ).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(dp(8), dp(18), dp(8), 0)
+                },
+            )
+            column.addView(left)
+            column.addView(
+                memoryActions(vertical = true),
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, dp(20), 0, 0) },
+            )
+            return
+        }
+        val right = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(36), 0, 0)
+        }
+        val focusHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        focusHead.addView(
+            text(
+                when (block.title) {
+                    "GATE" -> "Gate"
+                    "AMP" -> "Amp"
+                    "CAB IR" -> "Cab IR"
+                    "MOD" -> "Mod"
+                    "DELAY" -> "Delay"
+                    else -> "Reverb"
+                },
+                24f,
+                paper,
+                bold = true,
+            ),
+        )
+        if (block.switchIndex != null) {
+            val switchIndex = block.switchIndex
+            val isOn =
+                PresetGuard.normalize(presetBytes)[switchIndex] != 0
+            focusHead.addView(
+                SwitchView(isOn, focadaSize = true).apply {
+                    contentDescription = I18n.tr(
+                        "${block.title} " +
+                            if (isOn) "ligado" else "desligado",
+                    )
+                    setOnClickListener {
+                        presetBytes = PresetGuard.normalize(presetBytes)
+                        presetBytes[switchIndex] =
+                            if (presetBytes[switchIndex] == 0) 1 else 0
+                        sendLive(switchIndex = switchIndex)
+                        postRender()
+                    }
+                },
+                LinearLayout.LayoutParams(dp(64), dp(48)).apply {
+                    setMargins(dp(16), 0, 0, 0)
+                },
+            )
+        } else {
+            focusHead.addView(
+                text(block.label, 15f, muted).apply {
+                    setPadding(dp(14), 0, 0, 0)
+                },
+            )
+        }
+        right.addView(focusHead)
+        val knobSize = if (wide()) 238 else 196
+        val knob = KnobView(block.fraction, knobSize)
+        val isOff = block.switchIndex != null &&
+            PresetGuard.normalize(presetBytes)[block.switchIndex] == 0
+        val knobWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            alpha = if (isOff) 0.32f else 1f
+            setPadding(0, dp(28), 0, 0)
+        }
+        knobWrap.addView(knob)
+        val valueView = text(
+            if (block.byteIndex == 5) {
+                "${PresetGuard.normalize(presetBytes)[5] + 1}"
+            } else {
+                "${PresetGuard.normalize(presetBytes)[block.byteIndex]}"
+            },
+            30f,
+            paper,
+            bold = true,
+        ).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = dp(48)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            contentDescription = I18n.tr("Digitar valor de ${block.title}")
+            setOnClickListener {
+                if (block.byteIndex == 5) {
+                    editValue(block.title, block.byteIndex, 1, 9) { it - 1 }
+                } else {
+                    editValue(block.title, block.byteIndex, 0, block.max) { it }
+                }
+            }
+        }
+        knobWrap.addView(valueView)
+        attachBlockTouch(knobWrap, knob, valueView, block)
+        right.addView(knobWrap)
+        right.addView(
+            parametersSection(includeExtras = true),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(26), 0, 0) },
+        )
+        if (dirty()) {
+            val saveRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            saveRow.addView(
+                bigButton("Desfazer", primary = false) { undoEdits() },
+                LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f,
+                ).apply { setMargins(0, 0, dp(6), 0) },
+            )
+            saveRow.addView(
+                bigButton(
+                    if (writingPedal) "Gravando..." else "Salvar no pedal",
+                    primary = true,
+                ) { saveFlow() }.apply { isEnabled = !writingPedal },
+                LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1.4f,
+                ).apply { setMargins(dp(6), 0, 0, 0) },
+            )
+            right.addView(
+                saveRow,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, dp(30), 0, 0) },
+            )
+        }
+        if (wide()) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(
+                left,
+                LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f,
+                ).apply { setMargins(0, 0, dp(24), 0) },
+            )
+            row.addView(
+                right,
+                LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1.25f,
+                ).apply { setMargins(dp(24), 0, 0, 0) },
+            )
+            column.addView(row)
+        } else {
+            column.addView(left)
+            column.addView(right)
+        }
+    }
+
+    /**
+     * Gesto do botão grande da Focada, mesmo caminho provado dos
+     * blocos: trava a rolagem, ajuste fino afastando para o lado,
+     * redesenho só ao soltar e envio ao vivo uma vez.
+     */
+    private fun attachBlockTouch(
+        target: View,
+        knob: KnobView,
+        valueView: TextView,
+        block: Block,
+    ) {
+        var startX = 0f
+        var startY = 0f
+        var startValue = 0
+        var moved = false
+        target.setOnTouchListener { v, event ->
+            try {
+                presetBytes = PresetGuard.normalize(presetBytes)
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        CrashCapture.breadcrumb(
+                            "arrasto do bloco ${block.title}",
+                        )
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        draggingControl = true
+                        startX = event.x
+                        startY = event.y
+                        startValue = presetBytes[block.byteIndex]
+                            .coerceIn(0, block.max)
+                        moved = false
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val next = PresetGuard.knobNext(
+                            startValue, startX, startY,
+                            event.x, event.y,
+                            dp(160).toFloat(), dp(2).toFloat(),
+                            dp(8).toFloat(), block.max,
+                        )
+                        if (next != startValue) moved = true
+                        if (next != presetBytes[block.byteIndex]) {
+                            presetBytes[block.byteIndex] = next
+                            knob.fraction = if (block.max == 0) {
+                                0f
+                            } else {
+                                next / block.max.toFloat()
+                            }
+                            knob.invalidate()
+                            valueView.text = if (block.byteIndex == 5) {
+                                "${next + 1}"
+                            } else {
+                                "$next"
+                            }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        CrashCapture.breadcrumb(
+                            "soltar do bloco ${block.title}",
+                        )
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                        draggingControl = false
+                        if (moved &&
+                            presetBytes[block.byteIndex] != startValue
+                        ) {
+                            if (block.byteIndex == 5) presetBytes[0] = 1
+                            sendLive(switchIndex = null)
+                        }
+                        v.performClick()
+                        renderPending = false
+                        postRender()
+                        true
+                    }
+                    else -> false
+                }
+            } catch (e: Throwable) {
+                draggingControl = false
+                try {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                } catch (_: Throwable) {
+                }
+                try {
+                    addDiagnostic(
+                        "Erro ao ajustar ${block.title}: ${e.message}",
+                    )
+                } catch (_: Throwable) {
+                }
+                safeToast(
+                    "Não consegui ajustar ${block.title}: ${e.message}",
+                )
+                postRender()
+                true
+            }
+        }
+    }
 
     private fun pedalTab(column: LinearLayout) {
         if (source == Source.DESCONECTADO) {
@@ -2263,42 +3507,22 @@ class MainActivity : Activity() {
             )
             return
         }
+        if (focada) {
+            focusedPedal(column)
+            return
+        }
+        // Palco limpo: cartão do preset, cadeia em grade,
+        // parâmetros retráteis, chips e ações grandes.
         if (wide()) {
-            // Tablet em duas colunas: preset e cadeia de um lado,
-            // grade de presets e ações do outro.
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
             }
             val left = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
             }
-            left.addView(
-                presetCard(),
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { setMargins(0, 0, 0, dp(14)) },
-            )
+            left.addView(presetCard())
+            left.addView(sectionTitle("Cadeia de efeitos"))
             left.addView(chainGrid())
-            dirtyRow()?.let { row ->
-                left.addView(
-                    row,
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ).apply { setMargins(dp(4), dp(10), dp(4), 0) },
-                )
-            }
-            if (source != Source.MEMORIA) {
-                left.addView(chainHint())
-                left.addView(
-                    parametersSection(),
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ).apply { setMargins(dp(4), dp(12), dp(4), 0) },
-                )
-            }
             val right = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
             }
@@ -2315,31 +3539,42 @@ class MainActivity : Activity() {
                         muted,
                     ).apply { setPadding(dp(4), 0, dp(4), dp(10)) },
                 )
+                right.addView(memoryActions(vertical = true))
             } else {
+                right.addView(parametersSection(includeExtras = false))
                 right.addView(
-                    text("Presets rápidos", 18f, paper, bold = true).apply {
-                        setPadding(dp(4), dp(2), 0, dp(10))
+                    extrasChips(),
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { setMargins(0, dp(16), 0, 0) },
+                )
+                right.addView(
+                    bigButton(
+                        if (writingPedal) {
+                            "Gravando..."
+                        } else {
+                            "Salvar no pedal"
+                        },
+                        primary = true,
+                    ) { saveFlow() }.apply {
+                        isEnabled = !writingPedal
                     },
                 )
-                right.addView(quickGrid(if (veryWide()) 4 else 2))
+                if (source == Source.PEDAL) {
+                    right.addView(
+                        bigButton("Desconectar", primary = false) {
+                            disconnectPedal()
+                        },
+                    )
+                }
             }
-            right.addView(
-                if (source == Source.MEMORIA) {
-                    memoryActions(vertical = true)
-                } else {
-                    pedalActions(vertical = true)
-                },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { setMargins(dp(4), dp(16), dp(4), 0) },
-            )
             row.addView(
                 left,
                 LinearLayout.LayoutParams(
                     0,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    1.25f,
+                    1f,
                 ).apply { setMargins(0, 0, dp(14), 0) },
             )
             row.addView(
@@ -2355,7 +3590,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { setMargins(0, dp(22), 0, 0) },
+                ).apply { setMargins(0, dp(10), 0, 0) },
             )
             return
         }
@@ -2364,48 +3599,46 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(0, dp(18), 0, dp(14)) },
+            ).apply { setMargins(0, dp(6), 0, 0) },
         )
+        column.addView(sectionTitle("Cadeia de efeitos"))
         column.addView(chainGrid())
-        dirtyRow()?.let { row ->
+        if (source == Source.MEMORIA) {
             column.addView(
-                row,
+                memoryActions(vertical = false),
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { setMargins(dp(4), dp(10), dp(4), 0) },
+                ).apply { setMargins(0, dp(18), 0, 0) },
             )
+            return
         }
-        if (source != Source.MEMORIA) {
-            column.addView(chainHint())
-            column.addView(
-                quickGrid(4),
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { setMargins(0, dp(10), 0, 0) },
-            )
-        }
-        if (source != Source.MEMORIA) {
-            column.addView(
-                parametersSection(),
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { setMargins(dp(4), dp(12), dp(4), 0) },
-            )
-        }
+        column.addView(sectionTitle("Parâmetros completos"))
+        column.addView(parametersSection(includeExtras = false))
         column.addView(
-            if (source == Source.MEMORIA) {
-                memoryActions(vertical = false)
-            } else {
-                pedalActions(vertical = false)
-            },
+            extrasChips(),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(16), 0, 0) },
+        )
+        column.addView(
+            bigButton(
+                if (writingPedal) "Gravando..." else "Salvar no pedal",
+                primary = true,
+            ) { saveFlow() }.apply { isEnabled = !writingPedal },
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { setMargins(0, dp(14), 0, 0) },
         )
+        if (source == Source.PEDAL) {
+            column.addView(
+                bigButton("Desconectar", primary = false) {
+                    disconnectPedal()
+                },
+            )
+        }
     }
 
     /**
@@ -2520,7 +3753,7 @@ class MainActivity : Activity() {
         if (fullBank() == null) {
             Toast.makeText(
                 this,
-                I18n.tr("Antes de gravar o TankFree precisa dos 36 presets " +
+                I18n.tr("Antes de gravar o Tonka precisa dos 36 presets " +
                     "lidos para o backup. Reconecte ou releia no " +
                     "diagnóstico de Ajustes."),
                 Toast.LENGTH_LONG,
@@ -2632,14 +3865,14 @@ class MainActivity : Activity() {
                 I18n.tr(if (dirty()) {
                     "Gravar as alterações no preset ${slotLabel(slotIndex)} " +
                         "ou escolher outro slot? Antes de gravar, o " +
-                        "TankFree guarda um backup dos 36 presets na " +
+                        "Tonka guarda um backup dos 36 presets na " +
                         "biblioteca e depois confere a gravação lendo " +
                         "de volta, byte a byte."
                 } else {
                     "Sem alterações na tela. Gravar mesmo assim no " +
                         "preset ${slotLabel(slotIndex)}, igual ao que " +
                         "já está lá, ou escolher outro slot? Antes de " +
-                        "gravar, o TankFree guarda um backup dos 36 " +
+                        "gravar, o Tonka guarda um backup dos 36 " +
                         "presets na biblioteca e depois confere lendo " +
                         "de volta, byte a byte."
                 }),
@@ -2872,7 +4105,7 @@ class MainActivity : Activity() {
                 bold = true,
             ).apply {
                 gravity = Gravity.CENTER
-                background = rounded(if (on) red else blockBg, 14, if (on) null else altStroke)
+                background = rounded(if (on) red else pal.card, 18, if (on) null else pal.line)
                 setPadding(0, if (wide()) dp(18) else dp(12), 0, if (wide()) dp(18) else dp(12))
                 alpha = if (missing) 0.45f else 1f
                 setOnLongClickListener {
@@ -3167,7 +4400,7 @@ class MainActivity : Activity() {
         if (items.length() == 0) {
             column.addView(
                 text(
-                    "Nenhum preset guardado neste celular ainda. Importe um arquivo do TankFree ou guarde o preset atual.",
+                    "Nenhum preset guardado neste celular ainda. Importe um arquivo do Tonka ou guarde o preset atual.",
                     13f,
                     muted,
                 ).apply { setPadding(0, 0, 0, dp(12)) },
@@ -3179,29 +4412,32 @@ class MainActivity : Activity() {
         for (i in 0 until items.length()) {
             val item = items.getJSONObject(i)
             val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = rounded(blockBg, 16, cardLine)
-                setPadding(dp(14), dp(12), dp(14), dp(12))
+                orientation = LinearLayout.VERTICAL
+                background = rounded(pal.card, 18, pal.line)
+                setPadding(dp(16), dp(14), dp(16), dp(14))
             }
             row.addView(
                 text(item.optString("nome", "Preset").take(80), 15f, paper, bold = true),
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
-            row.addView(smallButton("Abrir") {
+            val actions = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(10), 0, 0)
+            }
+            row.addView(actions)
+            actions.addView(smallButton("Abrir") {
                 presetBytes = jsonBytes(item.getJSONArray("bytes"))
                 originalBytes = presetBytes.copyOf()
                 presetName = item.optString("nome", "Preset").take(80)
                 source = Source.BIBLIOTECA
                 goTab("Pedal")
             })
-            row.addView(smallButton("Gravar no pedal") {
+            actions.addView(smallButton("Gravar no pedal") {
                 saveLibraryItemToPedal(
                     item.optString("nome", "Preset").take(80),
                     jsonBytes(item.getJSONArray("bytes")),
                 )
             })
-            row.addView(smallButton("Exportar") {
+            actions.addView(smallButton("Exportar") {
                 val nome = item.optString("nome", "Preset").take(80)
                 val bytes = jsonBytes(item.getJSONArray("bytes"))
                 AlertDialog.Builder(this)
@@ -3209,7 +4445,7 @@ class MainActivity : Activity() {
                     .setItems(
                         (arrayOf(
                             "Arquivo .tkg, um preset, formato do app original",
-                            "Arquivo JSON do TankFree, com o nome junto",
+                            "Arquivo JSON do Tonka, com o nome junto",
                         )).map { I18n.tr(it) }.toTypedArray(),
                     ) { _, which ->
                         if (which == 0) {
@@ -3341,9 +4577,11 @@ class MainActivity : Activity() {
             text = I18n.tr(label)
             isAllCaps = false
             textSize = 13f
-            setTextColor(redPale)
-            background = rounded(if (oled) Color.BLACK else Color.argb(31, 230, 57, 70), 12, if (oled) Color.argb(115, 230, 57, 70) else null)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(if (focada) muted else paper)
+            background = rounded(pal.card, 999, pal.line)
+            minimumHeight = dp(48)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
             setOnClickListener { action() }
         }
 
@@ -3355,11 +4593,12 @@ class MainActivity : Activity() {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setTextColor(if (primary) Color.WHITE else paper)
             background = rounded(
-                if (primary) red else altBg,
-                16,
-                if (primary) null else altStroke,
+                if (primary) red else pal.card,
+                if (focada) 16 else 999,
+                if (primary) null else pal.line,
             )
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            minimumHeight = dp(52)
+            setPadding(dp(18), dp(15), dp(18), dp(15))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -3456,9 +4695,9 @@ class MainActivity : Activity() {
                 val active = autoReconnect == value
                 setTextColor(if (active) Color.WHITE else paper)
                 background = rounded(
-                    if (active) red else altBg,
+                    if (active) red else pal.card,
                     999,
-                    if (active) null else altStroke,
+                    if (active) null else pal.line,
                 )
                 setPadding(dp(8), dp(11), dp(8), dp(11))
                 setOnClickListener {
@@ -3505,6 +4744,13 @@ class MainActivity : Activity() {
                 startReconnect(auto = false)
             }.apply { isEnabled = !reconnecting },
         )
+        if (connectedLike() && !demo) {
+            column.addView(
+                bigButton("Desconectar do pedal", primary = false) {
+                    disconnectPedal()
+                },
+            )
+        }
         column.addView(
             bigButton("Diagnóstico: reler o pedal", primary = false) {
                 ensureBlePermissions { runFullRead(auto = false) }
@@ -3552,6 +4798,14 @@ class MainActivity : Activity() {
         diagnosticLines.forEach { arr.put(it) }
         getSharedPreferences("tankfree", MODE_PRIVATE).edit()
             .putString("diagnostico_linhas", arr.toString()).apply()
+    }
+
+    /** Gravação síncrona para falha que não pode esperar. */
+    private fun saveDiagnosticNow() {
+        val arr = JSONArray()
+        diagnosticLines.forEach { arr.put(it) }
+        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+            .putString("diagnostico_linhas", arr.toString()).commit()
     }
 
     /**
@@ -3713,30 +4967,49 @@ class MainActivity : Activity() {
         }
         lines.add("Última gravação: ${whenLabel(lastWriteAt)}")
         lines.add("Linhas guardadas: ${diagnosticLines.size} de 200")
+        if (CrashCapture.hasRenderFailure(this)) {
+            lines.add("Falha de desenho guardada")
+        }
+        if (CrashCapture.hasSaved(this)) {
+            lines.add("Queda guardada")
+        }
         return lines.joinToString("\n") { I18n.tr(it) }
     }
 
     private fun diagnosticTextForCopy(): String {
-        val out = StringBuilder()
-        out.append(
-            I18n.tr("TankFree ${BuildConfig.VERSION_NAME}, diagnóstico") + "\n",
-        )
-        out.append(diagnosticSummary()).append("\n")
+        // Falha de desenho e queda guardada entram sempre na
+        // cópia, mesmo desconectado, sem pedal guardado e com
+        // zero linhas. Era a cópia vazia do relato real.
+        val grouped = StringBuilder()
         var group = ""
         for (line in diagnosticLines) {
             val g = diagnosticGroup(line)
             if (g != group) {
                 group = g
-                out.append("\n").append(I18n.tr(g)).append("\n")
+                if (grouped.isNotEmpty()) grouped.append("\n")
+                grouped.append(I18n.tr(g)).append("\n")
             }
-            // Bytes crus só aqui, e resumidos.
             val safe = line.replace(Regex("\\b[0-9a-fA-F]{32,}\\b")) {
                 it.value.take(8) + "... (" + it.value.length / 2 +
                     " bytes)"
             }
-            out.append("- ").append(I18n.tr(safe)).append("\n")
+            grouped.append("- ").append(I18n.tr(safe)).append("\n")
         }
-        return out.toString().trim()
+        return DiagnosticGuard.assembleCopy(
+            header = I18n.tr(
+                "Tonka ${BuildConfig.VERSION_NAME}, diagnóstico",
+            ),
+            summary = diagnosticSummary(),
+            groupedLines = grouped.toString(),
+            renderFailureTitle = I18n.tr("Falha de desenho guardada"),
+            renderFailure = CrashCapture.renderFailure(this)?.report,
+            crashTitle = I18n.tr("Queda guardada"),
+            savedCrash = CrashCapture.saved(this)?.report,
+            emptyNote = I18n.tr(
+                "Nenhuma linha, falha de desenho ou queda " +
+                    "guardada neste aparelho.",
+            ),
+        )
     }
 
     private fun copySavedCrash() {
@@ -3751,7 +5024,7 @@ class MainActivity : Activity() {
             ) as ClipboardManager
             clipboard.setPrimaryClip(
                 ClipData.newPlainText(
-                    I18n.tr("TankFree diagnóstico da queda"),
+                    I18n.tr("Tonka diagnóstico da queda"),
                     saved.report,
                 ),
             )
@@ -3805,7 +5078,7 @@ class MainActivity : Activity() {
         ).joinToString("\n\n")
         try {
             AlertDialog.Builder(this)
-                .setTitle(I18n.tr("O TankFree caiu na última vez"))
+                .setTitle(I18n.tr("O Tonka caiu na última vez"))
                 .setMessage(message)
                 .setPositiveButton(
                     I18n.tr("Copiar diagnóstico da queda"),
@@ -3835,6 +5108,24 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { setMargins(0, dp(8), 0, dp(8)) },
         )
+        if (CrashCapture.hasRenderFailure(this)) {
+            column.addView(
+                text(
+                    "Falha de desenho guardada neste aparelho, com " +
+                        "etapa, aba, idioma, interface e pilha completa.",
+                    13f,
+                    redPale,
+                    bold = true,
+                ).apply {
+                    background = rounded(pal.card, 16, red)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, 0, 0, dp(8)) },
+            )
+        }
         if (CrashCapture.hasSaved(this)) {
             column.addView(
                 text(
@@ -3896,7 +5187,7 @@ class MainActivity : Activity() {
                 ) as ClipboardManager
                 clipboard.setPrimaryClip(
                     ClipData.newPlainText(
-                        I18n.tr("TankFree diagnóstico"),
+                        I18n.tr("Tonka diagnóstico"),
                         diagnosticTextForCopy(),
                     ),
                 )
@@ -3914,7 +5205,9 @@ class MainActivity : Activity() {
         )
         row.addView(
             smallButton("Limpar diagnóstico") {
-                if (diagnosticLines.isEmpty()) {
+                if (diagnosticLines.isEmpty() &&
+                    !CrashCapture.hasRenderFailure(this)
+                ) {
                     Toast.makeText(
                         this,
                         I18n.tr("O diagnóstico já está vazio."),
@@ -3931,6 +5224,7 @@ class MainActivity : Activity() {
                         .setPositiveButton(I18n.tr("Limpar")) { _, _ ->
                             diagnosticLines.clear()
                             diagnosticOpen = false
+                            CrashCapture.clearRenderFailure(this)
                             getSharedPreferences(
                                 "tankfree",
                                 MODE_PRIVATE,
@@ -4014,15 +5308,21 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun appearanceSection(column: LinearLayout) {
-        column.addView(text("Aparência", 16f, redSoft, bold = true))
+    private fun interfaceSection(column: LinearLayout) {
+        column.addView(
+            text("Interface", 16f, redSoft, bold = true).apply {
+                setPadding(0, dp(14), 0, 0)
+            },
+        )
         column.addView(
             text(
-                if (oled) {
-                    "Preto OLED: fundo preto puro, sem brilho, cartões só no contorno. " +
-                        "Em tela OLED os pixels pretos apagam de verdade."
+                if (focada) {
+                    "Focada: preto e vermelho contido, cadeia em " +
+                        "linha e um bloco em foco por vez."
                 } else {
-                    "Escuro normal: preto e vermelho com brilho de palco e cartões levantados."
+                    "Palco limpo: cinza quente arejado, cartões " +
+                        "planos e vermelho vivo como único destaque. " +
+                        "Abre claro."
                 },
                 13f,
                 muted,
@@ -4031,40 +5331,136 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        fun modeButton(label: String, value: Boolean): Button =
+        fun modeButton(label: String, value: String): Button =
             Button(this).apply {
                 text = I18n.tr(label)
                 isAllCaps = false
                 textSize = 14f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                val active = oled == value
+                val active = interfaceMode == value
                 setTextColor(if (active) Color.WHITE else paper)
                 background = rounded(
-                    if (active) red else altBg,
+                    if (active) red else pal.card,
                     999,
-                    if (active) null else altStroke,
+                    if (active) null else pal.line,
                 )
+                minimumHeight = dp(48)
                 setPadding(dp(8), dp(11), dp(8), dp(11))
                 setOnClickListener {
-                    if (oled != value) {
-                        oled = value
-                        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
-                            .putString("modo_escuro", if (value) "oled" else "normal")
-                            .apply()
+                    if (interfaceMode != value) {
+                        CrashCapture.breadcrumb("troca de interface")
+                        interfaceMode = value
+                        getSharedPreferences("tankfree", MODE_PRIVATE)
+                            .edit().putString("interface", value).apply()
+                        animateNextRender = true
                         render()
                     }
                 }
             }
         row.addView(
-            modeButton("Escuro normal", false),
+            modeButton("Palco limpo", "palco"),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { setMargins(0, 0, dp(5), 0) },
         )
         row.addView(
-            modeButton("Preto OLED", true),
+            modeButton("Focada", "focada"),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { setMargins(dp(5), 0, 0, 0) },
         )
+        column.addView(
+            row,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, 0, 0, dp(6)) },
+        )
+        column.addView(
+            text(
+                "A escolha fica guardada neste aparelho e troca na " +
+                    "hora, sem perder estado nem conexão.",
+                12.5f,
+                muted,
+            ).apply { setPadding(0, 0, 0, dp(10)) },
+        )
+    }
+
+    private fun appearanceSection(column: LinearLayout) {
+        column.addView(text("Aparência", 16f, redSoft, bold = true))
+        column.addView(
+            text(
+                when (appearance) {
+                    "claro" ->
+                        "Claro: cinza quente arejado, como a " +
+                            "interface Palco limpo abre."
+                    "oled" ->
+                        "Preto OLED: fundo preto puro, sem brilho, " +
+                            "cartões só no contorno. Em tela OLED os " +
+                            "pixels pretos apagam de verdade."
+                    else ->
+                        "Escuro normal: fundo escuro com cartões " +
+                            "levantados e vermelho contido."
+                },
+                13f,
+                muted,
+            ).apply { setPadding(0, dp(6), 0, dp(8)) },
+        )
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        fun modeButton(label: String, value: String): Button =
+            Button(this).apply {
+                text = I18n.tr(label)
+                isAllCaps = false
+                textSize = 14f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                val active = appearance == value
+                setTextColor(if (active) Color.WHITE else paper)
+                background = rounded(
+                    if (active) red else pal.card,
+                    999,
+                    if (active) null else pal.line,
+                )
+                minimumHeight = dp(48)
+                setPadding(dp(8), dp(11), dp(8), dp(11))
+                setOnClickListener {
+                    if (appearance != value) {
+                        CrashCapture.breadcrumb("troca de aparência")
+                        appearance = value
+                        getSharedPreferences("tankfree", MODE_PRIVATE)
+                            .edit()
+                            .putString("aparencia", value)
+                            .putString(
+                                "modo_escuro",
+                                if (value == "oled") "oled" else "normal",
+                            )
+                            .apply()
+                        animateNextRender = true
+                        render()
+                    }
+                }
+            }
+        val options = listOf(
+            "Claro" to "claro",
+            "Escuro normal" to "escuro",
+            "Preto OLED" to "oled",
+        )
+        for ((index, option) in options.withIndex()) {
+            row.addView(
+                modeButton(option.first, option.second),
+                LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f,
+                ).apply {
+                    setMargins(
+                        if (index == 0) 0 else dp(5),
+                        0,
+                        if (index == options.lastIndex) 0 else dp(5),
+                        0,
+                    )
+                },
+            )
+        }
         column.addView(
             row,
             LinearLayout.LayoutParams(
@@ -4094,13 +5490,18 @@ class MainActivity : Activity() {
                 val active = languageChoice == value
                 setTextColor(if (active) Color.WHITE else paper)
                 background = rounded(
-                    if (active) red else altBg,
+                    if (active) red else pal.card,
                     999,
-                    if (active) null else altStroke,
+                    if (active) null else pal.line,
                 )
+                minimumHeight = dp(48)
                 setPadding(dp(8), dp(11), dp(8), dp(11))
                 setOnClickListener {
                     if (languageChoice != value) {
+                        // Trocar idioma mantém aba, estado e
+                        // conexão: só o dicionário muda e a tela
+                        // redesenha no mesmo lugar.
+                        CrashCapture.breadcrumb("troca de idioma")
                         languageChoice = value
                         getSharedPreferences("tankfree", MODE_PRIVATE).edit()
                             .putString("idioma", value)
@@ -4109,6 +5510,7 @@ class MainActivity : Activity() {
                             value,
                             systemLanguage(),
                         )
+                        animateNextRender = true
                         render()
                     }
                 }
@@ -4155,6 +5557,7 @@ class MainActivity : Activity() {
 
     private fun updateSection(column: LinearLayout) {
         languageSection(column)
+        interfaceSection(column)
         appearanceSection(column)
         column.addView(text("Atualização", 16f, redSoft, bold = true))
         column.addView(
@@ -4204,7 +5607,7 @@ class MainActivity : Activity() {
         })
         column.addView(
             text(
-                "Se o TankFree ajudar no seu som, você pode apoiar o projeto pelo Ko-fi. " +
+                "Se o Tonka ajudar no seu som, você pode apoiar o projeto pelo Ko-fi. " +
                     "O link abre no navegador só quando você tocar.",
                 13f,
                 muted,
@@ -4276,7 +5679,7 @@ class MainActivity : Activity() {
                 bleState = "Sem permissão de Bluetooth"
                 Toast.makeText(
                     this,
-                    I18n.tr("Sem permissão de Bluetooth o TankFree não alcança o pedal. " +
+                    I18n.tr("Sem permissão de Bluetooth o Tonka não alcança o pedal. " +
                         "O botão na tela Pedal pede de novo."),
                     Toast.LENGTH_LONG,
                 ).show()
@@ -4533,7 +5936,7 @@ class MainActivity : Activity() {
             ).show()
             return
         }
-        exportBankHex("tankfree-36-presets", assembled.getString("bank_hex"))
+        exportBankHex("tonka-36-presets", assembled.getString("bank_hex"))
     }
 
     private fun exportBankHex(nome: String, bankHex: String) {
@@ -4624,7 +6027,7 @@ class MainActivity : Activity() {
             type = "application/json"
             putExtra(
                 Intent.EXTRA_TITLE,
-                nome.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".tankfree.json",
+                nome.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".tonka.json",
             )
         }
         try {
@@ -4869,9 +6272,9 @@ class MainActivity : Activity() {
                                 I18n.tr(
                                     if (I18n.lang == I18n.Lang.PT) {
                                         release.notes?.take(600)
-                                            ?: "Há uma versão nova do TankFree."
+                                            ?: "Há uma versão nova do Tonka."
                                     } else {
-                                        "Há uma versão nova do TankFree."
+                                        "Há uma versão nova do Tonka."
                                     },
                                 ),
                             )

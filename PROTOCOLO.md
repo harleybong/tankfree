@@ -1,6 +1,6 @@
 # Protocolo do Tank-G v2: evidências
 
-Notas de interoperabilidade do TankFree, reimplementadas do zero.
+Notas de interoperabilidade do Tonka, reimplementadas do zero.
 Nenhum código de terceiros foi copiado e nenhum material do app
 oficial foi redistribuído.
 
@@ -24,7 +24,7 @@ ler informações tipo 5 em 0xD0000000 com 32 bytes, bloco
 global, preset atual e byte de estado tipo 4 em 0xD0000000;
 fila estrita de pedido e resposta, um comando por vez, e
 consulta periódica do bloco global a cada cerca de 1 segundo
-ocioso, que o TankFree não faz. Para os 36 guardados, o
+ocioso, que o Tonka não faz. Para os 36 guardados, o
 exportar tudo do original lê a imagem inteira num pedido só,
 tipo 4, endereço 0, 758 bytes, com divisão de leitura em
 pedaços de no máximo 1015 bytes, ou seja um pedido só; ao
@@ -95,7 +95,7 @@ deixa a imagem inteira só como conferência.
   tipo. O openvave mediu a divisão em blocos de 44, posições de 1
   a 40 e zona morta no fim dos dois primeiros blocos. O mefcs-mcp
   descreve as bases como 0, 43 e 87. Há divergência entre as
-  fontes, então o TankFree mostra o rótulo pela divisão medida no
+  fontes, então o Tonka mostra o rótulo pela divisão medida no
   openvave e trata o assunto como observado, não fechado.
 
 ## O que é hipótese ou falta provar
@@ -116,7 +116,7 @@ deixa a imagem inteira só como conferência.
   na v0.1.2, com os 36 lidos um a um. A conferência da imagem
   inteira continua sem responder no pedal dele e é não fatal.
 - Nomes de amp e de cab por posição variam entre revisões do
-  manual. O TankFree mostra número de tipo e de slot por enquanto,
+  manual. O Tonka mostra número de tipo e de slot por enquanto,
   sem nome de modelo.
 - A conversão do byte de tempo do delay para milissegundos não
   está provada. Na demonstração aparece 320 ms como na prévia
@@ -134,7 +134,7 @@ bytes, tamanho de 3 bytes e dados, mesma soma de verificação
 invertida só do corpo. A resposta é um ACK de 8 bytes,
 00 59 00 01 00 00 00 ff, confirmado em duas sessões do openvave
 em firmware 96. Qualquer outra resposta o app original trata
-como recusa e limpa a fila. O TankFree só aceita o ACK exato,
+como recusa e limpa a fila. O Tonka só aceita o ACK exato,
 conferido no núcleo Rust, e não repete escrita persistente por
 conta própria.
 
@@ -163,7 +163,7 @@ no mefcs-mcp por USB em firmware 098:
 Sequência de salvar do app original, documentada no openvave a
 partir do comportamento dele e repetida nas sessões de gravar
 da fonte aberta: gravar os 21 bytes no slot, esperar 300 ms,
-commit, esperar 100 ms, selecionar o preset. O TankFree soma
+commit, esperar 100 ms, selecionar o preset. O Tonka soma
 a conferência combinada com o Harley: backup automático dos
 36 antes da primeira escrita, leitura do slot de volta
 comparando byte a byte antes do commit, devolução dos bytes
@@ -172,7 +172,7 @@ do preset atual depois de selecionar. Restaurar ou importar
 os 36 grava um preset por vez no mesmo ritmo da leitura, com
 leitura de volta de cada um, commit uma vez no fim e
 conferência final dos 36. A imagem inteira de 758 bytes
-também é escrita provada nas fontes, mas o TankFree prefere um
+também é escrita provada nas fontes, mas o Tonka prefere um
 por vez, que foi o caminho que funcionou no pedal real dele.
 
 Arquivo dos 36: o .atkg é a imagem de 758 bytes, cabeçalho

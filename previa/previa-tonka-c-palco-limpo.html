@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tonka, direção C Palco limpo</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+:root{--red:#e63946;--red2:#ff5a67;--red-dim:rgba(230,57,70,.14)}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#111014;color:#f5f0f0;min-height:100vh;padding:18px 12px 40px}
+.toolbar{max-width:920px;margin:0 auto 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
+.toolbar .lbl{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#a79ea3;margin-right:2px}
+.seg{display:flex;background:#1e1b20;border:1px solid #332e35;border-radius:999px;padding:3px;gap:2px}
+.seg button{border:0;background:transparent;color:#cfc6cb;font:600 13px system-ui;padding:7px 14px;border-radius:999px;cursor:pointer;transition:all .25s}
+.seg button.on{background:var(--red);color:#fff}
+.note{max-width:920px;margin:14px auto 0;text-align:center;color:#8f868d;font-size:13px;line-height:1.55;padding:0 10px}
+.stage{display:flex;justify-content:center}
+.device{position:relative;width:min(394px,96vw);height:min(844px,calc(100vh - 120px));min-height:640px;border-radius:44px;padding:10px;background:#262228;box-shadow:0 30px 80px rgba(0,0,0,.65),inset 0 0 0 2px #3a343d;transition:width .55s cubic-bezier(.32,.72,.24,1),height .55s cubic-bezier(.32,.72,.24,1),border-radius .55s}
+.device.tablet{width:min(880px,97vw);height:min(1080px,calc(100vh - 110px));border-radius:30px}
+.screen{position:relative;width:100%;height:100%;border-radius:36px;overflow:hidden;display:flex;flex-direction:column;transition:background .4s,color .4s}
+.device.tablet .screen{border-radius:22px}
+/* temas */
+.screen[data-theme="light"]{--bg:#141013;--bg2:#1d1519;--card:#211a1f;--card2:#281f25;--line:#382d34;--tx:#fff5f5;--mut:#b8a9b0;--faint:#8a7a82;--bar:rgba(34,26,32,.86);--glow:rgba(230,57,70,.28);background:radial-gradient(120% 55% at 50% -8%,#3a171d 0%,#1d1216 46%,#120d10 100%);color:var(--tx)}
+.screen[data-theme="oled"]{--bg:#000;--bg2:#000;--card:#050505;--card2:#0a0a0a;--line:#2c2c2c;--tx:#fff;--mut:#c9c9c9;--faint:#9a9a9a;--bar:rgba(0,0,0,.92);--glow:rgba(230,57,70,.2);background:#000;color:var(--tx)}
+.screen[data-theme="light"]{--bg:#f6f1f1;--bg2:#fff;--card:#fff;--card2:#fdf6f6;--line:#e7dcdc;--tx:#241418;--mut:#6e5a61;--faint:#97838b;--bar:rgba(255,255,255,.9);--glow:rgba(230,57,70,.16);background:radial-gradient(120% 55% at 50% -8%,#ffe3e6 0%,#f8f0f0 52%,#f3ecec 100%);color:var(--tx)}
+.statusbar{display:flex;justify-content:space-between;align-items:center;padding:12px 24px 4px;font-size:13px;font-weight:600;color:var(--mut);flex:none}
+.statusbar .dots{display:flex;gap:5px;align-items:center}
+.statusbar .dots i{display:block;width:16px;height:9px;border:1.5px solid var(--mut);border-radius:3px;position:relative}
+.statusbar .dots i:after{content:"";position:absolute;inset:1.5px;right:4px;background:var(--mut);border-radius:1px}
+.body{flex:1;display:flex;min-height:0;position:relative}
+.scroll{flex:1;overflow-y:auto;overflow-x:hidden;padding:6px 18px 128px;scrollbar-width:none}
+.scroll::-webkit-scrollbar{display:none}
+.device.tablet .scroll{padding:10px 28px 44px}
+.topbar{display:flex;align-items:center;gap:12px;padding:10px 2px 14px}
+.logo{width:42px;height:42px;border-radius:13px;background:linear-gradient(145deg,#f04452,#b81f30);display:grid;place-items:center;box-shadow:0 8px 22px var(--glow);flex:none}
+.logo svg{width:26px;height:26px}
+.appname{font-size:26px;font-weight:800;letter-spacing:-.02em;line-height:1}
+.appsub{font-size:12.5px;color:var(--mut);margin-top:3px}
+.pill{margin-left:auto;display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--mut);white-space:nowrap;transition:all .35s}
+.pill .dot{width:8px;height:8px;border-radius:50%;background:#7d6f76;flex:none}
+.pill.on{color:var(--tx);border-color:rgba(230,57,70,.5)}
+.pill.on .dot{background:var(--red2);box-shadow:0 0 10px var(--red2);animation:pulse 2.2s infinite}
+.pill.busy .dot{background:#f5a623;box-shadow:0 0 10px #f5a623;animation:pulse .8s infinite}
+@keyframes pulse{50%{opacity:.45}}
+.view{animation:viewIn .38s cubic-bezier(.25,.8,.3,1)}
+@keyframes viewIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.card{background:linear-gradient(165deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:22px;padding:18px;box-shadow:0 14px 34px rgba(0,0,0,.18)}
+.screen[data-theme="oled"] .card{box-shadow:none;background:#000}
+h2.sec{font-size:13px;letter-spacing:.13em;text-transform:uppercase;color:var(--faint);margin:22px 4px 10px;font-weight:700}
+.btn{border:0;cursor:pointer;font:700 15px system-ui;border-radius:16px;padding:15px 18px;transition:transform .15s,opacity .2s,background .25s;display:inline-flex;align-items:center;justify-content:center;gap:9px}
+.btn:active{transform:scale(.975)}
+.btn.primary{background:linear-gradient(145deg,#f04452,#c22234);color:#fff;box-shadow:0 12px 28px var(--glow);width:100%}
+.btn.ghost{background:var(--card);color:var(--tx);border:1px solid var(--line);width:100%}
+.btn.small{padding:11px 16px;font-size:14px;width:auto;border-radius:13px}
+.btn svg{width:19px;height:19px;flex:none}
+/* desconectado */
+.hero{text-align:center;padding:8px 4px 2px}
+.hero .pedalwrap{margin:6px auto 2px;width:min(300px,86%)}
+.hero h1{font-size:23px;font-weight:800;letter-spacing:-.01em;margin-top:10px}
+.hero p{color:var(--mut);font-size:14.5px;line-height:1.55;margin:8px auto 0;max-width:300px}
+.stack{display:grid;gap:10px;margin-top:18px}
+.lasttag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.12em;color:var(--red2);border:1px solid rgba(230,57,70,.45);border-radius:999px;padding:4px 10px;margin-bottom:10px}
+.dimmed{opacity:.45;pointer-events:none;filter:saturate(.6)}
+/* preset atual */
+.presethead{display:flex;align-items:flex-start;gap:12px}
+.bankbadge{width:52px;height:52px;border-radius:16px;background:var(--red-dim);border:1px solid rgba(230,57,70,.4);display:grid;place-items:center;font-size:19px;font-weight:800;color:var(--red2);flex:none}
+.presetname{font-size:21px;font-weight:800;line-height:1.15;overflow-wrap:anywhere}
+.presetmeta{color:var(--mut);font-size:13px;margin-top:4px;line-height:1.45}
+.dirty{margin-top:14px;display:flex;align-items:center;gap:10px;background:var(--red-dim);border:1px solid rgba(230,57,70,.4);border-radius:15px;padding:11px 13px;font-size:13.5px;font-weight:650;animation:viewIn .3s}
+.dirty .sp{flex:1}
+.linkbtn{background:none;border:0;color:var(--red2);font:700 13.5px system-ui;cursor:pointer;padding:6px 4px}
+.chain{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.block{background:linear-gradient(170deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:20px;padding:14px 6px 12px;text-align:center;transition:border-color .25s,opacity .25s;position:relative}
+.screen[data-theme="oled"] .block{background:#000}
+.block.off{opacity:.48}
+.block .bname{font-size:12px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--mut)}
+.block .btype{font-size:11.5px;color:var(--faint);margin-top:2px;min-height:15px;overflow-wrap:anywhere;padding:0 4px}
+.knob{width:74px;height:74px;margin:8px auto 2px;cursor:ns-resize;touch-action:none;user-select:none}
+.device.tablet .knob{width:84px;height:84px}
+.bval{font-size:17px;font-weight:800;cursor:pointer;border-radius:9px;padding:2px 10px;display:inline-block}
+.bval:hover{background:var(--red-dim)}
+.switch{margin:8px auto 0;width:40px;height:23px;border-radius:999px;background:var(--line);position:relative;cursor:pointer;transition:background .25s;border:0;display:block}
+.switch:after{content:"";position:absolute;top:3px;left:3px;width:17px;height:17px;border-radius:50%;background:#fff;transition:left .25s cubic-bezier(.3,.8,.3,1)}
+.switch.on{background:var(--red)}
+.switch.on:after{left:20px}
+/* parâmetros retráteis */
+.collapse{overflow:hidden;transition:max-height .5s cubic-bezier(.32,.72,.24,1),opacity .35s}
+.collapse.closed{max-height:0!important;opacity:0}
+.collapsehead{width:100%;display:flex;align-items:center;gap:10px;background:none;border:0;color:var(--tx);cursor:pointer;padding:2px 2px 4px;text-align:left}
+.collapsehead .t{font-size:16.5px;font-weight:800}
+.collapsehead .s{font-size:12.5px;color:var(--mut)}
+.collapsehead .chev{margin-left:auto;width:30px;height:30px;border-radius:10px;border:1px solid var(--line);display:grid;place-items:center;transition:transform .45s cubic-bezier(.32,.72,.24,1);flex:none;color:var(--mut)}
+.collapsehead.open .chev{transform:rotate(180deg)}
+.param{display:grid;grid-template-columns:104px 1fr 44px;align-items:center;gap:12px;padding:10px 2px;border-top:1px solid var(--line)}
+.param:first-child{border-top:0}
+.param label{font-size:14px;font-weight:650;overflow-wrap:anywhere}
+.param .pv{font-weight:800;text-align:right;cursor:pointer;border-radius:8px;padding:3px 4px}
+.param .pv:hover{background:var(--red-dim)}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:26px;background:transparent;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:99px;background:linear-gradient(90deg,var(--red) var(--fill,50%),var(--line) var(--fill,50%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:21px;height:21px;border-radius:50%;background:#fff;border:3px solid var(--red);margin-top:-7.5px;box-shadow:0 3px 10px rgba(0,0,0,.35)}
+input[type=range]::-moz-range-track{height:6px;border-radius:99px;background:var(--line)}
+input[type=range]::-moz-range-progress{height:6px;border-radius:99px;background:var(--red)}
+input[type=range]::-moz-range-thumb{width:15px;height:15px;border-radius:50%;background:#fff;border:3px solid var(--red)}
+.chips{display:flex;flex-wrap:wrap;gap:9px}
+.chip{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--card);color:var(--tx);border-radius:999px;padding:10px 15px;font:650 13.5px system-ui;cursor:pointer;transition:all .25s}
+.chip .cdot{width:13px;height:13px;border-radius:50%;border:2px solid rgba(255,255,255,.35)}
+.chip.on{border-color:rgba(230,57,70,.55);background:var(--red-dim)}
+/* grade 36 */
+.grid36{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
+.device.tablet .grid36{grid-template-columns:repeat(6,1fr)}
+.slot{border:1px solid var(--line);background:var(--card);border-radius:16px;padding:11px 6px 9px;text-align:center;cursor:pointer;color:var(--tx);transition:all .22s;position:relative;font-family:inherit}
+.slot:active{transform:scale(.96)}
+.slot .code{font-weight:800;font-size:15px}
+.slot .nm{font-size:10.5px;color:var(--faint);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 3px}
+.slot.cur{border-color:var(--red);background:var(--red-dim);box-shadow:0 8px 22px var(--glow)}
+.slot.cur .code{color:var(--red2)}
+.slot .menu{position:absolute;top:3px;right:5px;color:var(--faint);font-size:13px;line-height:1;padding:3px}
+/* listas */
+.row{display:flex;align-items:center;gap:13px;padding:14px 2px;border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.row .ric{width:42px;height:42px;border-radius:13px;background:var(--red-dim);display:grid;place-items:center;color:var(--red2);flex:none}
+.row .ric svg{width:21px;height:21px}
+.row .rt{font-weight:700;font-size:15px;overflow-wrap:anywhere}
+.row .rs{color:var(--mut);font-size:12.5px;margin-top:2px;line-height:1.45}
+.row .grow{flex:1;min-width:0}
+.mini{border:1px solid var(--line);background:var(--card2);color:var(--tx);font:700 12.5px system-ui;border-radius:11px;padding:9px 12px;cursor:pointer;flex:none;transition:all .2s}
+.mini.red{background:var(--red);border-color:var(--red);color:#fff}
+.optgrid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.opt{border:1px solid var(--line);background:var(--card);color:var(--tx);border-radius:15px;padding:13px 10px;font:700 14px system-ui;cursor:pointer;transition:all .22s;text-align:center}
+.opt.on{border-color:var(--red);background:var(--red-dim);color:var(--red2)}
+.toggleRow{display:flex;align-items:center;gap:12px;padding:13px 2px;border-top:1px solid var(--line)}
+.toggleRow:first-child{border-top:0}
+.progress{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:10px}
+.progress i{display:block;height:100%;width:0;background:linear-gradient(90deg,#c22234,var(--red2));border-radius:99px;transition:width .3s}
+.diag{font:12.5px ui-monospace,Menlo,monospace;color:var(--mut);line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere}
+/* barra inteligente */
+.tabbar{position:absolute;left:16px;right:16px;bottom:16px;z-index:30;display:flex;justify-content:center;pointer-events:none}
+.tabbar .pillbar{pointer-events:auto;display:flex;gap:4px;background:var(--bar);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:999px;padding:7px;box-shadow:0 18px 44px rgba(0,0,0,.4);transition:all .5s cubic-bezier(.32,.72,.24,1)}
+.screen[data-theme="oled"] .tabbar .pillbar{border-color:#3a3a3a;box-shadow:none}
+.tab{border:0;background:transparent;color:var(--mut);font:700 12px system-ui;border-radius:999px;padding:9px 15px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;transition:all .45s cubic-bezier(.32,.72,.24,1);overflow:hidden;white-space:nowrap}
+.tab svg{width:22px;height:22px;flex:none}
+.tab.on{background:var(--red);color:#fff;box-shadow:0 8px 22px var(--glow)}
+.tab.enter{animation:tabIn .5s cubic-bezier(.32,.72,.24,1)}
+@keyframes tabIn{from{opacity:0;transform:translateY(12px) scale(.82)}to{opacity:1;transform:none}}
+/* trilho tablet */
+.rail{display:none}
+.device.tablet .rail{display:flex;flex-direction:column;gap:6px;width:104px;flex:none;padding:14px 12px;border-right:1px solid var(--line);align-items:stretch}
+.device.tablet .tabbar{display:none}
+.rail .tab{padding:13px 6px;border-radius:18px}
+.cols{display:grid;gap:16px}
+.device.tablet .cols.two{grid-template-columns:1fr 1fr;align-items:start}
+/* painel sobreposto */
+.scrim{position:absolute;inset:0;background:rgba(5,2,3,.62);backdrop-filter:blur(3px);z-index:40;opacity:0;pointer-events:none;transition:opacity .35s}
+.scrim.show{opacity:1;pointer-events:auto}
+.sheet{position:absolute;left:12px;right:12px;bottom:12px;z-index:41;background:linear-gradient(170deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:26px;padding:20px;transform:translateY(112%);transition:transform .48s cubic-bezier(.32,.72,.24,1);box-shadow:0 -18px 60px rgba(0,0,0,.5);max-height:76%;overflow-y:auto;scrollbar-width:none;color:var(--tx)}
+.screen[data-theme="oled"] .sheet{background:#000;border-color:#3a3a3a}
+.sheet.show{transform:none}
+.sheet .shead{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.sheet h3{font-size:18px;font-weight:800;flex:1;overflow-wrap:anywhere}
+.xbtn{width:36px;height:36px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--tx);cursor:pointer;display:grid;place-items:center;flex:none;transition:all .2s}
+.xbtn:active{transform:scale(.92)}
+.xbtn svg{width:17px;height:17px}
+.sheet .ssub{color:var(--mut);font-size:13.5px;line-height:1.55;margin-bottom:14px}
+.pick{display:grid;gap:8px}
+.pick button{display:flex;align-items:center;gap:11px;text-align:left;border:1px solid var(--line);background:var(--card);color:var(--tx);border-radius:15px;padding:13px 15px;font:650 14.5px system-ui;cursor:pointer;transition:all .2s}
+.pick button.on{border-color:var(--red);background:var(--red-dim)}
+.pick .num{width:30px;height:30px;border-radius:10px;background:var(--red-dim);color:var(--red2);display:grid;place-items:center;font-weight:800;font-size:13px;flex:none}
+.swatches{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.sw{border:2px solid var(--line);background:var(--card);border-radius:16px;padding:12px 4px 9px;cursor:pointer;color:var(--tx);font:650 12px system-ui;text-align:center}
+.sw i{display:block;width:26px;height:26px;border-radius:50%;margin:0 auto 7px;border:2px solid rgba(255,255,255,.3)}
+.sw.on{border-color:var(--red)}
+.numinput{width:100%;font:800 34px system-ui;text-align:center;padding:16px;border-radius:18px;border:1.5px solid var(--line);background:var(--bg2);color:var(--tx);outline:none}
+.numinput:focus{border-color:var(--red)}
+.toast{position:absolute;left:50%;bottom:112px;transform:translate(-50%,16px);z-index:50;background:#2a2126;color:#fff;border:1px solid #4a3a42;border-radius:999px;padding:11px 19px;font:650 13.5px system-ui;opacity:0;pointer-events:none;transition:all .4s cubic-bezier(.32,.72,.24,1);box-shadow:0 14px 36px rgba(0,0,0,.45);max-width:88%;text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.spin{width:20px;height:20px;border:2.5px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:sp .7s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (max-width:520px){.param{grid-template-columns:88px 1fr 42px}.tab{padding:9px 11px}}
+
+/* Direção C Palco limpo */
+:root{--red:#e0232e;--red2:#f04452;--red-dim:rgba(224,35,46,.09)}
+body{background:#e9e6e1;color:#26221f}
+.screen[data-theme="dark"]{--bg:#242220;--bg2:#2b2926;--card:#2e2c29;--card2:#33312d;--line:#45423d;--tx:#f5f2ee;--mut:#c4beb4;--faint:#9d968a;--bar:rgba(43,41,38,.9);--glow:rgba(224,35,46,.22);background:#242220;color:var(--tx)}
+.screen[data-theme="oled"]{--bg:#000;--bg2:#000;--card:#050505;--card2:#0a0a0a;--line:#333;--tx:#fff;--mut:#d6d6d6;--faint:#ababab;--bar:rgba(0,0,0,.94);--glow:rgba(224,35,46,.2);background:#000;color:var(--tx)}
+.screen[data-theme="light"]{--bg:#f4f2ef;--bg2:#fff;--card:#fff;--card2:#fff;--line:#e3ded6;--tx:#26221f;--mut:#6f6a61;--faint:#9a948a;--bar:rgba(255,255,255,.92);--glow:rgba(224,35,46,.14);background:#f4f2ef;color:var(--tx)}
+.scroll{padding:10px 22px 132px}
+.device.tablet .scroll{padding:14px 36px 48px}
+.appname{font-size:30px;font-weight:750;letter-spacing:-.03em}
+.hero h1{font-size:27px;font-weight:750;letter-spacing:-.02em}
+h2.sec{letter-spacing:.16em;margin:28px 2px 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px;box-shadow:0 2px 10px rgba(40,35,30,.05)}
+.block{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px 6px 14px;box-shadow:none}
+.knob{width:84px;height:84px}
+.device.tablet .knob{width:100px;height:100px}
+.knob circle:nth-of-type(3){fill:transparent;stroke:var(--line)}
+.knob circle:nth-of-type(1){stroke-width:3.5}
+.knob circle:nth-of-type(2){stroke-width:3.5}
+.logo{background:#e0232e;border-radius:50%;box-shadow:none}
+.btn.primary{background:#e0232e;box-shadow:none;border-radius:999px}
+.btn.ghost{border-radius:999px}
+.chip,.opt,.mini{border-radius:999px}
+.slot{border-radius:18px;background:var(--card);padding:14px 6px 11px}
+.slot.cur{box-shadow:none}
+.sheet{background:var(--card);border-radius:28px}
+.tab.on{background:#e0232e;box-shadow:none}
+.bankbadge{border-radius:50%}
+.row .ric{border-radius:50%}
+</style>
+</head>
+<body>
+<div class="toolbar" id="toolbar"></div>
+<div class="stage"><div class="device" id="device">
+  <div class="screen" id="screen" data-theme="dark">
+    <div class="statusbar"><span>21:30</span><span class="dots"><span style="font-size:11px">5G</span><i></i></span></div>
+    <div class="body">
+      <nav class="rail" id="rail"></nav>
+      <main class="scroll" id="scroll"></main>
+    </div>
+    <div class="tabbar"><div class="pillbar" id="pillbar"></div></div>
+    <div class="scrim" id="scrim"></div>
+    <section class="sheet" id="sheet" aria-hidden="true"></section>
+    <div class="toast" id="toast"></div>
+  </div>
+</div></div>
+<p class="note" id="note"></p>
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const I={
+pt:{preview:"Prévia",phone:"Celular",tablet:"Tablet",dark:"Escuro",oled:"Preto OLED",light:"Claro",sub:"Editor do Tank-G v2",disc:"Desconectado",conn:"Conectado",reconn:"Reconectando",noPedal:"Nenhum pedal conectado",noPedalSub:"Conecte o Tank-G v2 para ler o preset atual e os 36 guardados. Nada aqui é inventado sem o pedal.",connect:"Conectar no Tank-G v2",connecting:"Procurando o último pedal",lastRead:"ÚLTIMO PRESET LIDO",lastWhen:"Lido hoje às 20:41. Conecte para editar de verdade.",openLib:"Abrir a biblioteca",seeLast:"Ver o último preset lido",pedal:"Pedal",presets:"Presets",library:"Biblioteca",settings:"Ajustes",current:"Preset atual",bank:"Banco",slot:"slot",dirty:"Alterado, ainda não gravado",undo:"Desfazer",save:"Salvar no pedal",saved:"Gravado no pedal, conferido byte a byte",chain:"Cadeia de efeitos",params:"Parâmetros completos",paramsSub:"Ganho, EQ e mixes do preset",gain:"Ganho",treble:"Agudo",mid:"Médio",bass:"Graves",volume:"Volume",modSpeed:"Veloc. do Mod",delayMix:"Mix do Delay",reverbMix:"Mix do Reverb",led:"Cor do LED",bypass:"Bypass geral",loopback:"Loopback USB",on:"Ligado",off:"Desligado",chooseAmp:"Escolher o amp",chooseCab:"Escolher o cab IR",chooseLed:"Cor do LED do preset",close:"Fechar",apply:"Aplicar",cancel:"Cancelar",typeValue:"Digitar o valor",range:"Faixa válida",grid36:"Os 36 presets do pedal",gridSub:"Toque para trocar no pedal. Segure um preset para mais opções.",holdHint:"Segurar abre trocar, copiar e renomear",libPresets:"Presets na biblioteca",backups:"Backups dos 36",restore:"Restaurar",export:"Exportar",importF:"Importar arquivo",writePedal:"Gravar no pedal",language:"Idioma",langSub:"A troca vale na hora, sem fechar o app e sem perder a conexão.",system:"Sistema",appearance:"Aparência",autoRe:"Reconectar automaticamente",autoReSub:"No último pedal, ao abrir o app",diagnostics:"Diagnóstico",diagSub:"Resumo curto, detalhe recolhível",copyDiag:"Copiar diagnóstico",clearDiag:"Limpar",update:"Atualização",updateSub:"Versão nova baixa de verdade e abre o instalador",checkUpdate:"Procurar atualização",downloading:"Baixando",updateReady:"Baixado. Abrindo o instalador",kofi:"Apoie o projeto",kofiSub:"O Tonka é gratuito e sem rastreador",openKofi:"Abrir Ko-fi",demo:"Ver demonstração",exitDemo:"Sair da demonstração",disconnect:"Desconectar",swap:"Trocar de lugar",copyTo:"Copiar para outro slot",rename:"Renomear neste aparelho",exportTkg:"Exportar .tkg",presetOpts:"Opções do preset",switched:"Preset trocado no pedal",langOk:"Idioma trocado, tela redesenhada sem falha",diagSaved:"Falha de desenho guardada no diagnóstico",note:"Prévia navegável, nada implementado no app. Toque em Conectar para ver a barra expandir, arraste os botões giratórios, segure um preset da grade e troque idioma, tema e tamanho nos controles acima ou nos Ajustes.",typeNames:{gate:"Limiar",amp:"Amplificador",cab:"Caixa",mod:"Modulação",delay:"Eco",reverb:"Ambiente"}},
+en:{preview:"Preview",phone:"Phone",tablet:"Tablet",dark:"Dark",oled:"OLED black",light:"Light",sub:"Tank-G v2 editor",disc:"Disconnected",conn:"Connected",reconn:"Reconnecting",noPedal:"No pedal connected",noPedalSub:"Connect the Tank-G v2 to read the current preset and the 36 stored ones. Nothing here is invented without the pedal.",connect:"Connect to Tank-G v2",connecting:"Looking for the last pedal",lastRead:"LAST PRESET READ",lastWhen:"Read today at 8:41 PM. Connect to really edit.",openLib:"Open the library",seeLast:"See the last preset read",pedal:"Pedal",presets:"Presets",library:"Library",settings:"Settings",current:"Current preset",bank:"Bank",slot:"slot",dirty:"Changed, not saved yet",undo:"Undo",save:"Save to pedal",saved:"Saved to the pedal, checked byte by byte",chain:"Effect chain",params:"Full parameters",paramsSub:"Gain, EQ and mixes of the preset",gain:"Gain",treble:"Treble",mid:"Mid",bass:"Bass",volume:"Volume",modSpeed:"Mod speed",delayMix:"Delay mix",reverbMix:"Reverb mix",led:"LED color",bypass:"Global bypass",loopback:"USB loopback",on:"On",off:"Off",chooseAmp:"Choose the amp",chooseCab:"Choose the cab IR",chooseLed:"Preset LED color",close:"Close",apply:"Apply",cancel:"Cancel",typeValue:"Type the value",range:"Valid range",grid36:"The 36 pedal presets",gridSub:"Tap to switch on the pedal. Hold a preset for more options.",holdHint:"Hold opens swap, copy and rename",libPresets:"Library presets",backups:"Backups of the 36",restore:"Restore",export:"Export",importF:"Import file",writePedal:"Write to pedal",language:"Language",langSub:"Applies right away, without closing the app or losing the connection.",system:"System",appearance:"Appearance",autoRe:"Reconnect automatically",autoReSub:"To the last pedal, when the app opens",diagnostics:"Diagnostics",diagSub:"Short summary, collapsible detail",copyDiag:"Copy diagnostics",clearDiag:"Clear",update:"Update",updateSub:"A new version really downloads and opens the installer",checkUpdate:"Check for update",downloading:"Downloading",updateReady:"Downloaded. Opening the installer",kofi:"Support the project",kofiSub:"Tonka is free and tracker free",openKofi:"Open Ko-fi",demo:"See demo",exitDemo:"Exit demo",disconnect:"Disconnect",swap:"Swap places",copyTo:"Copy to another slot",rename:"Rename on this device",exportTkg:"Export .tkg",presetOpts:"Preset options",switched:"Preset switched on the pedal",langOk:"Language changed, screen redrawn cleanly",diagSaved:"Drawing failure saved in diagnostics",note:"Navigable preview, nothing implemented in the app yet. Tap Connect to watch the bar expand, drag the knobs, hold a preset in the grid and switch language, theme and size above or in Settings.",typeNames:{gate:"Threshold",amp:"Amplifier",cab:"Cabinet",mod:"Modulation",delay:"Echo",reverb:"Space"}},
+es:{preview:"Vista previa",phone:"Celular",tablet:"Tablet",dark:"Oscuro",oled:"Negro OLED",light:"Claro",sub:"Editor del Tank-G v2",disc:"Desconectado",conn:"Conectado",reconn:"Reconectando",noPedal:"Ningún pedal conectado",noPedalSub:"Conecta el Tank-G v2 para leer el preset actual y los 36 guardados. Nada aquí se inventa sin el pedal.",connect:"Conectar al Tank-G v2",connecting:"Buscando el último pedal",lastRead:"ÚLTIMO PRESET LEÍDO",lastWhen:"Leído hoy a las 20:41. Conecta para editar de verdad.",openLib:"Abrir la biblioteca",seeLast:"Ver el último preset leído",pedal:"Pedal",presets:"Presets",library:"Biblioteca",settings:"Ajustes",current:"Preset actual",bank:"Banco",slot:"slot",dirty:"Cambiado, aún no guardado",undo:"Deshacer",save:"Guardar en el pedal",saved:"Guardado en el pedal, comprobado byte a byte",chain:"Cadena de efectos",params:"Parámetros completos",paramsSub:"Ganancia, EQ y mezclas del preset",gain:"Ganancia",treble:"Agudos",mid:"Medios",bass:"Graves",volume:"Volumen",modSpeed:"Veloc. del Mod",delayMix:"Mix del Delay",reverbMix:"Mix del Reverb",led:"Color del LED",bypass:"Bypass general",loopback:"Loopback USB",on:"Activado",off:"Desactivado",chooseAmp:"Elegir el amp",chooseCab:"Elegir el cab IR",chooseLed:"Color del LED del preset",close:"Cerrar",apply:"Aplicar",cancel:"Cancelar",typeValue:"Escribir el valor",range:"Rango válido",grid36:"Los 36 presets del pedal",gridSub:"Toca para cambiar en el pedal. Mantén un preset para más opciones.",holdHint:"Mantener abre intercambiar, copiar y renombrar",libPresets:"Presets de la biblioteca",backups:"Copias de los 36",restore:"Restaurar",export:"Exportar",importF:"Importar archivo",writePedal:"Grabar en el pedal",language:"Idioma",langSub:"Se aplica al instante, sin cerrar la app ni perder la conexión.",system:"Sistema",appearance:"Apariencia",autoRe:"Reconectar automáticamente",autoReSub:"Al último pedal, al abrir la app",diagnostics:"Diagnóstico",diagSub:"Resumen corto, detalle plegable",copyDiag:"Copiar diagnóstico",clearDiag:"Limpiar",update:"Actualización",updateSub:"La versión nueva se descarga de verdad y abre el instalador",checkUpdate:"Buscar actualización",downloading:"Descargando",updateReady:"Descargado. Abriendo el instalador",kofi:"Apoya el proyecto",kofiSub:"Tonka es gratis y sin rastreadores",openKofi:"Abrir Ko-fi",demo:"Ver demostración",exitDemo:"Salir de la demostración",disconnect:"Desconectar",swap:"Intercambiar lugar",copyTo:"Copiar a otro slot",rename:"Renombrar en este equipo",exportTkg:"Exportar .tkg",presetOpts:"Opciones del preset",switched:"Preset cambiado en el pedal",langOk:"Idioma cambiado, pantalla redibujada sin falla",diagSaved:"Falla de dibujo guardada en el diagnóstico",note:"Vista previa navegable, nada implementado en la app. Toca Conectar para ver la barra expandirse, arrastra las perillas, mantén un preset de la cuadrícula y cambia idioma, tema y tamaño arriba o en Ajustes.",typeNames:{gate:"Umbral",amp:"Amplificador",cab:"Caja",mod:"Modulación",delay:"Eco",reverb:"Ambiente"}}};
+const AMPS=["Clean Twin","British Crunch","Recto Lead","Tweed Blues","Jazz Chorus","High Gain X","Plexi Drive","Acoustic Sim","Bass Amp"];
+const CABS=["Off","1x12 Open","2x12 British","4x12 Vintage","4x12 Modern","1x10 Combo","2x10 Bass","FRFR Flat","User IR"];
+const LEDS=[["#e63946","Vermelho"],["#f59e0b","Âmbar"],["#22c55e","Verde"],["#06b6d4","Ciano"],["#3b82f6","Azul"],["#a855f7","Roxo"],["#ec4899","Rosa"],["#f8fafc","Branco"]];
+const NAMES=["Limpo","Crunch leve","Lead quente","Blues seco","Ambiente","Drive seco","Solo","Base limpa","Pesado"];
+const S={lang:"pt",langChoice:"sistema",theme:"light",tablet:false,state:"disc",tab:"pedal",paramsOpen:true,diagOpen:false,dirty:false,demo:false,autoRe:true,bypass:false,loopback:true,led:0,cur:5,
+blocks:[{id:"gate",name:"Gate",val:38,on:true,min:0,max:127},{id:"amp",name:"Amp",val:3,on:true,min:1,max:9,amp:true},{id:"cab",name:"Cab IR",val:4,on:true,min:0,max:8,cab:true},{id:"mod",name:"Mod",val:42,on:false,min:0,max:127},{id:"delay",name:"Delay",val:55,on:true,min:0,max:127},{id:"reverb",name:"Reverb",val:64,on:true,min:0,max:127}],
+params:[{id:"gain",val:72},{id:"treble",val:84},{id:"mid",val:61},{id:"bass",val:58},{id:"volume",val:90},{id:"modSpeed",val:36},{id:"delayMix",val:33},{id:"reverbMix",val:47}]};
+const t=()=>I[S.lang];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ICON={
+logo:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round"><circle cx="12" cy="12" r="7.5"/><path d="M12 12 15.5 8.5"/><circle cx="12" cy="12" r="1.4" fill="#fff" stroke="none"/></svg>',
+bt:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 8 10 8-5 4V4l5 4L7 16"/></svg>',
+pedal:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h9M18 7h1M5 12h3M12 12h7M5 17h11M20 17h-1"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="12" r="2.2"/><circle cx="18" cy="17" r="2.2"/></svg>',
+grid:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>',
+lib:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h13a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5z"/><path d="M5 4v16M9 8h6"/></svg>',
+gear:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>',
+chev:'<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>',
+x:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+heart:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 20s-7-4.3-9.3-9A5.2 5.2 0 0 1 12 6.4 5.2 5.2 0 0 1 21.3 11C19 15.7 12 20 12 20z"/></svg>',
+dl:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0 4.5-4.5M12 15 7.5 10.5M5 20h14"/></svg>',
+folder:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+shield:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3 5 5.8v5.4c0 4.6 3 7.7 7 9.8 4-2.1 7-5.2 7-9.8V5.8z"/><path d="m9 11.5 2.2 2.2L15.5 9.5" stroke-linecap="round"/></svg>'};
+function pedalSVG(glow){
+ const led=glow?"#f04452":"#b8b0a2";
+ return `<svg viewBox="0 0 320 190" width="100%" role="img" aria-label="Tank-G v2">
+ <defs><linearGradient id="pb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#f7f4f0"/><stop offset="1" stop-color="#ece7e0"/></linearGradient>
+ <linearGradient id="ps" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f04452"/><stop offset="1" stop-color="#e0232e"/></linearGradient></defs>
+ <ellipse cx="160" cy="176" rx="132" ry="10" fill="rgba(60,50,40,.14)"/>
+ <path d="M34 58 Q34 40 54 38 L266 38 Q286 40 286 58 L296 150 Q297 168 278 168 L42 168 Q23 168 24 150 Z" fill="url(#pb)" stroke="#cfc8bd" stroke-width="1.6"/>
+ <path d="M34 58 L286 58 L290 96 L30 96 Z" fill="rgba(255,255,255,.045)"/>
+ ${[70,118,166,214].map(x=>`<g><circle cx="${x}" cy="66" r="13" fill="#fff" stroke="#b8b0a2" stroke-width="2"/><path d="M${x} 66 L${x+7} 57" stroke="#6f6a61" stroke-width="2.6" stroke-linecap="round"/></g>`).join("")}
+ <rect x="238" y="52" width="34" height="26" rx="5" fill="#26221f" stroke="#cfc8bd"/>
+ <text x="255" y="69" text-anchor="middle" font-size="12" font-weight="800" fill="${led}" font-family="system-ui">B2</text>
+ <circle cx="52" cy="66" r="5" fill="${led}">${glow?'<animate attributeName="opacity" values="1;.45;1" dur="2.2s" repeatCount="indefinite"/>':""}</circle>
+ ${[78,160,242].map((x,i)=>`<g><circle cx="${x}" cy="132" r="21" fill="#fff" stroke="#b8b0a2" stroke-width="2.2"/><circle cx="${x}" cy="132" r="12.5" fill="url(#ps)" opacity="${i===1?1:.28}"/><text x="${x}" y="163" text-anchor="middle" font-size="11" font-weight="800" fill="#9a948a" font-family="system-ui">${"ABC"[i]}</text></g>`).join("")}
+ <text x="160" y="112" text-anchor="middle" font-size="13" font-weight="800" letter-spacing="3.5" fill="#8a8378" font-family="system-ui">TANK-G v2</text>
+ </svg>`}
+function knobSVG(b){
+ const frac=(b.val-b.min)/(b.max-b.min),ang=-135+frac*270,r=30,c=37,circ=2*Math.PI*r,arc=circ*.75;
+ const rad=(ang-90)*Math.PI/180,x=c+19*Math.cos(rad),y=c+19*Math.sin(rad);
+ return `<svg class="knob" data-knob="${b.id}" viewBox="0 0 74 74" role="slider" aria-label="${b.name}" aria-valuenow="${b.val}">
+ <circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="var(--line)" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="${arc} ${circ}" transform="rotate(135 ${c} ${c})"/>
+ <circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="${b.on?"var(--red)":"var(--faint)"}" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="${arc*frac} ${circ}" transform="rotate(135 ${c} ${c})" style="transition:stroke-dasharray .12s"/>
+ <circle cx="${c}" cy="${c}" r="21" fill="var(--card2)" stroke="var(--line)" stroke-width="1.6"/>
+ <line x1="${c}" y1="${c}" x2="${x}" y2="${y}" stroke="var(--tx)" stroke-width="3.4" stroke-linecap="round"/>
+ <circle cx="${c}" cy="${c}" r="3.4" fill="var(--red)"/></svg>`}
+const code=i=>`${Math.floor(i/4)+1}${"ABCD"[i%4]}`;
+function tabs(){
+ const L=t();
+ if(S.state!=="conn")return[{id:"connect",icon:ICON.bt,label:L.connect.split(" ")[0]==="Conectar"?"Conectar":L.connect.split(" ")[0]},{id:"settings",icon:ICON.gear,label:L.settings}];
+ return[{id:"pedal",icon:ICON.pedal,label:L.pedal},{id:"presets",icon:ICON.grid,label:L.presets},{id:"library",icon:ICON.lib,label:L.library},{id:"settings",icon:ICON.gear,label:L.settings}];
+}
+let prevTabIds=[];
+function renderBars(animate){
+ const list=tabs(),ids=list.map(x=>x.id);
+ const html=list.map(x=>`<button class="tab ${S.tab===x.id||(x.id==="connect"&&S.tab==="pedal")?"on":""} ${animate&&!prevTabIds.includes(x.id)?"enter":""}" data-tab="${x.id}">${x.icon}<span>${esc(x.label)}</span></button>`).join("");
+ $("#pillbar").innerHTML=html;$("#rail").innerHTML=html;
+ prevTabIds=ids;
+ document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{
+   const id=b.dataset.tab;
+   if(id==="connect"){S.tab="pedal";render();return}
+   if(S.tab!==id){S.tab=id;render()}
+ });
+}
+function topbar(){
+ const L=t(),st=S.state;
+ const pill=st==="conn"?`<span class="pill on"><span class="dot"></span>TANK-Gv2_096</span>`
+  :st==="busy"?`<span class="pill busy"><span class="dot"></span>${L.reconn}</span>`
+  :`<span class="pill"><span class="dot"></span>${L.disc}</span>`;
+ return `<div class="topbar"><div class="logo">${ICON.logo}</div><div><div class="appname">Tonka</div><div class="appsub">${L.sub}</div></div>${pill}</div>`;
+}
+function presetCard(dim){
+ const L=t();
+ return `<div class="card ${dim?"dimmed":""}"><div class="presethead"><div class="bankbadge">${code(S.cur)}</div>
+ <div style="min-width:0"><div class="presetname">${esc(NAMES[S.cur%9])}</div>
+ <div class="presetmeta">${L.current} · ${L.bank} ${Math.floor(S.cur/4)+1}, ${L.slot} ${"ABCD"[S.cur%4]}<br>Amp ${S.blocks[1].val} ${AMPS[S.blocks[1].val-1]} · Cab ${S.blocks[2].val} ${CABS[S.blocks[2].val]}</div></div></div>
+ ${S.dirty&&!dim?`<div class="dirty"><span class="sp">${L.dirty}</span><button class="linkbtn" id="undoBtn">${L.undo}</button></div>`:""}
+ </div>`;
+}
+function chainHTML(dim){
+ const L=t();
+ return `<h2 class="sec">${L.chain}</h2><div class="chain ${dim?"dimmed":""}">${S.blocks.map(b=>{
+  const type=b.amp?AMPS[b.val-1]:b.cab?CABS[b.val]:L.typeNames[b.id];
+  return `<div class="block ${b.on?"":"off"}"><div class="bname">${b.name}</div><div class="btype">${esc(type)}</div>
+  ${knobSVG(b)}<span class="bval" data-typeval="${b.id}" title="${L.typeValue}">${b.val}</span>
+  <button class="switch ${b.on?"on":""}" data-switch="${b.id}" aria-label="${b.name} ${b.on?L.on:L.off}"></button></div>`}).join("")}</div>`;
+}
+function paramsHTML(){
+ const L=t();
+ return `<h2 class="sec">${L.params}</h2><div class="card" style="padding:14px 18px">
+ <button class="collapsehead ${S.paramsOpen?"open":""}" id="paramsHead" aria-expanded="${S.paramsOpen}">
+ <span><span class="t">${L.params}</span><br><span class="s">${L.paramsSub}</span></span><span class="chev">${ICON.chev}</span></button>
+ <div class="collapse ${S.paramsOpen?"":"closed"}" id="paramsBody" style="max-height:640px">
+ ${S.params.map(p=>`<div class="param"><label>${L[p.id]}</label>
+ <input type="range" min="0" max="127" value="${p.val}" data-param="${p.id}" style="--fill:${p.val/127*100}%" aria-label="${L[p.id]}">
+ <span class="pv" data-typeparam="${p.id}">${p.val}</span></div>`).join("")}
+ </div></div>`;
+}
+function extrasHTML(){
+ const L=t();
+ return `<div class="chips" style="margin-top:16px">
+ <button class="chip" id="ledChip"><span class="cdot" style="background:${LEDS[S.led][0]}"></span>${L.led}: ${LEDS[S.led][1]}</button>
+ <button class="chip ${S.bypass?"on":""}" id="bypassChip">${L.bypass}: ${S.bypass?L.on:L.off}</button>
+ <button class="chip ${S.loopback?"on":""}" id="loopChip">${L.loopback}: ${S.loopback?L.on:L.off}</button></div>
+ <div class="stack"><button class="btn primary" id="saveBtn">${L.save}</button>
+ <button class="btn ghost" id="discBtn">${L.disconnect}</button></div>`;
+}
+function viewPedal(){
+ const L=t();
+ if(S.state==="disc"&&!S.demo)return `<div class="view"><div class="hero"><div class="pedalwrap">${pedalSVG(false)}</div>
+ <h1>${L.noPedal}</h1><p>${L.noPedalSub}</p>
+ <div class="stack"><button class="btn primary" id="connBtn">${ICON.bt}${L.connect}</button>
+ <button class="btn ghost" id="lastBtn">${L.seeLast}</button>
+ <button class="btn ghost" id="libBtn">${L.openLib}</button></div></div></div>`;
+ if(S.state==="last")return `<div class="view"><span class="lasttag">${L.lastRead}</span>${presetCard(true)}
+ <p style="color:var(--mut);font-size:13.5px;margin:12px 4px 0;line-height:1.55">${L.lastWhen}</p>
+ ${chainHTML(true)}
+ <div class="stack"><button class="btn primary" id="connBtn">${ICON.bt}${L.connect}</button></div></div>`;
+ if(S.state==="busy")return `<div class="view"><div class="hero"><div class="pedalwrap">${pedalSVG(true)}</div>
+ <h1>${L.reconn}</h1><p>${L.connecting}: TANK-Gv2_096</p>
+ <div class="stack"><button class="btn primary" disabled style="opacity:.85"><span class="spin"></span>${L.reconn}</button></div></div></div>`;
+ const two=S.tablet;
+ return `<div class="view">${S.demo?`<div class="dirty" style="margin:0 0 14px"><span class="sp">Demo</span><button class="linkbtn" id="exitDemo">${L.exitDemo}</button></div>`:""}
+ <div class="cols ${two?"two":""}"><div>${presetCard(false)}${chainHTML(false)}</div>
+ <div>${paramsHTML()}${extrasHTML()}</div></div></div>`;
+}
+function viewPresets(){
+ const L=t();
+ return `<div class="view"><div class="card"><div class="presetname" style="font-size:19px">${L.grid36}</div>
+ <div class="presetmeta">${L.gridSub}<br>${L.holdHint}</div></div>
+ <div style="height:14px"></div><div class="grid36">
+ ${Array.from({length:36},(_,i)=>`<button class="slot ${i===S.cur?"cur":""}" data-slot="${i}"><span class="menu" data-menu="${i}">···</span><div class="code">${code(i)}</div><div class="nm">${esc(NAMES[i%9])}</div></button>`).join("")}
+ </div></div>`;
+}
+function viewLibrary(){
+ const L=t();
+ const rows=NAMES.slice(0,4).map((n,i)=>`<div class="row"><div class="ric">${ICON.lib}</div><div class="grow"><div class="rt">${esc(n)}</div><div class="rs">Amp ${i+2} · Cab ${i+1} · .tkg</div></div><button class="mini red" data-write="${i}">${L.writePedal}</button></div>`).join("");
+ const bks=[["20/12/2026 16:26","36 presets · 758 B"],["19/12/2026 16:12","36 presets · 758 B"]].map(b=>`<div class="row"><div class="ric">${ICON.shield}</div><div class="grow"><div class="rt">${b[0]}</div><div class="rs">${b[1]}</div></div><button class="mini">${L.restore}</button><button class="mini">${L.export}</button></div>`).join("");
+ return `<div class="view"><div class="cols ${S.tablet?"two":""}">
+ <div><h2 class="sec" style="margin-top:2px">${L.libPresets}</h2><div class="card" style="padding:6px 18px">${rows}</div>
+ <div class="stack"><button class="btn ghost" id="importBtn">${ICON.dl}${L.importF} .atkg / .tkg</button></div></div>
+ <div><h2 class="sec" style="margin-top:2px">${L.backups}</h2><div class="card" style="padding:6px 18px">${bks}</div></div>
+ </div></div>`;
+}
+function viewSettings(){
+ const L=t();
+ const langOpts=[["sistema",L.system],["pt","Português"],["en","English"],["es","Español"]];
+ const themeOpts=[["dark",L.dark],["oled",L.oled],["light",L.light]];
+ return `<div class="view"><div class="cols ${S.tablet?"two":""}"><div>
+ <h2 class="sec" style="margin-top:2px">${L.language}</h2><div class="card">
+ <div class="optgrid">${langOpts.map(o=>`<button class="opt ${S.langChoice===o[0]?"on":""}" data-lang="${o[0]}">${o[1]}</button>`).join("")}</div>
+ <p style="color:var(--mut);font-size:13px;line-height:1.55;margin-top:12px">${L.langSub}</p></div>
+ <h2 class="sec">${L.appearance}</h2><div class="card"><div class="optgrid" style="grid-template-columns:repeat(3,1fr)">
+ ${themeOpts.map(o=>`<button class="opt ${S.theme===o[0]?"on":""}" data-theme="${o[0]}">${o[1]}</button>`).join("")}</div></div>
+ <h2 class="sec">${L.pedal}</h2><div class="card" style="padding:6px 18px">
+ <div class="toggleRow"><div class="grow" style="flex:1"><div class="rt" style="font-weight:700">${L.autoRe}</div><div class="rs" style="color:var(--mut);font-size:12.5px;margin-top:2px">${L.autoReSub}</div></div>
+ <button class="switch ${S.autoRe?"on":""}" id="autoReSw" aria-label="${L.autoRe}"></button></div>
+ <div class="toggleRow"><div style="flex:1"><div style="font-weight:700">${S.demo?L.exitDemo:L.demo}</div></div>
+ <button class="mini" id="demoBtn">${S.demo?L.exitDemo:L.demo}</button></div></div>
+ </div><div>
+ <h2 class="sec" style="margin-top:2px">${L.diagnostics}</h2><div class="card" style="padding:14px 18px">
+ <button class="collapsehead ${S.diagOpen?"open":""}" id="diagHead" aria-expanded="${S.diagOpen}">
+ <span><span class="t">${L.diagnostics}</span><br><span class="s">${L.diagSub}</span></span><span class="chev">${ICON.chev}</span></button>
+ <div class="diag" style="margin-top:8px">Tonka 1.0.7 · ${S.state==="conn"?L.conn:L.disc}\nTANK-Gv2_096 · firmware 96</div>
+ <div class="collapse ${S.diagOpen?"":"closed"}" style="max-height:300px"><div class="diag" style="margin-top:6px">conexão: ok, MTU 247\nleitura: preset atual + 36 em pedaços\ngravação: backup, leitura de volta, commit\nfalha de desenho: motivo guardado aqui, com etapa e pilha, mesmo sem conexão</div></div>
+ <div style="display:flex;gap:9px;margin-top:14px;flex-wrap:wrap"><button class="mini" id="copyDiag">${L.copyDiag}</button><button class="mini" id="clearDiag">${L.clearDiag}</button></div></div>
+ <h2 class="sec">${L.update}</h2><div class="card"><div style="font-weight:700">Tonka 1.0.7</div>
+ <p style="color:var(--mut);font-size:13px;line-height:1.55;margin-top:5px">${L.updateSub}</p>
+ <div class="progress" id="updBar" style="display:none"><i></i></div>
+ <div class="stack"><button class="btn ghost" id="updBtn">${ICON.dl}${L.checkUpdate}</button></div></div>
+ <h2 class="sec">${L.kofi}</h2><div class="card"><div style="display:flex;gap:13px;align-items:center">
+ <div class="ric" style="width:46px;height:46px;border-radius:15px;background:var(--red-dim);display:grid;place-items:center;color:var(--red2)">${ICON.heart}</div>
+ <div style="flex:1;min-width:0"><div style="font-weight:800">${L.kofi}</div><div style="color:var(--mut);font-size:13px;margin-top:2px">${L.kofiSub}</div></div></div>
+ <div class="stack"><button class="btn primary" id="kofiBtn">${L.openKofi}</button></div></div>
+ </div></div></div>`;
+}
+function toast(msg){const el=$("#toast");el.textContent=msg;el.classList.add("show");clearTimeout(el._h);el._h=setTimeout(()=>el.classList.remove("show"),2600)}
+function openSheet(html){const sh=$("#sheet");sh.innerHTML=html;sh.classList.add("show");sh.setAttribute("aria-hidden","false");$("#scrim").classList.add("show");
+ sh.querySelectorAll("[data-close]").forEach(b=>b.onclick=closeSheet)}
+function closeSheet(){$("#sheet").classList.remove("show");$("#scrim").classList.remove("show");$("#sheet").setAttribute("aria-hidden","true")}
+$("#scrim").onclick=closeSheet;
+function sheetHead(title,sub){return `<div class="shead"><h3>${esc(title)}</h3><button class="xbtn" data-close aria-label="${t().close}">${ICON.x}</button></div>${sub?`<p class="ssub">${esc(sub)}</p>`:""}`}
+function pickSheet(kind){
+ const L=t(),b=S.blocks.find(x=>x.id===kind);
+ const list=kind==="amp"?AMPS:CABS,base=kind==="amp"?1:0;
+ openSheet(sheetHead(kind==="amp"?L.chooseAmp:L.chooseCab,`${b.name} · ${b.val}`)+
+ `<div class="pick">${list.map((n,i)=>`<button class="${b.val===i+base?"on":""}" data-pick="${i+base}"><span class="num">${i+base}</span>${esc(n)}</button>`).join("")}</div>`);
+ document.querySelectorAll("[data-pick]").forEach(btn=>btn.onclick=()=>{b.val=+btn.dataset.pick;S.dirty=true;closeSheet();render()});
+}
+function ledSheet(){
+ const L=t();
+ openSheet(sheetHead(L.chooseLed,LEDS[S.led][1])+
+ `<div class="swatches">${LEDS.map((c,i)=>`<button class="sw ${i===S.led?"on":""}" data-led="${i}"><i style="background:${c[0]}"></i>${c[1]}</button>`).join("")}</div>`);
+ document.querySelectorAll("[data-led]").forEach(btn=>btn.onclick=()=>{S.led=+btn.dataset.led;S.dirty=true;closeSheet();render()});
+}
+function slotSheet(i){
+ const L=t();
+ openSheet(sheetHead(`${L.presetOpts} ${code(i)}`,NAMES[i%9])+
+ `<div class="pick">
+ <button data-act="swap">${L.swap}</button><button data-act="copy">${L.copyTo}</button>
+ <button data-act="rename">${L.rename}</button><button data-act="tkg">${L.exportTkg}</button></div>`);
+ document.querySelectorAll("[data-act]").forEach(btn=>btn.onclick=()=>{closeSheet();toast(`${code(i)}: ${btn.textContent}`)});
+}
+function numberSheet(label,val,min,max,apply){
+ const L=t();
+ openSheet(sheetHead(`${L.typeValue}: ${label}`,`${L.range}: ${min} a ${max}`)+
+ `<input class="numinput" id="numIn" type="number" inputmode="numeric" min="${min}" max="${max}" value="${val}">
+ <div class="stack" style="grid-template-columns:1fr 1fr"><button class="btn ghost" data-close>${L.cancel}</button>
+ <button class="btn primary" id="numOk">${L.apply}</button></div>`);
+ const inp=$("#numIn");inp.focus();inp.select();
+ $("#numOk").onclick=()=>{let v=parseInt(inp.value,10);if(isNaN(v))v=val;v=Math.max(min,Math.min(max,v));apply(v);closeSheet();render()};
+ inp.onkeydown=e=>{if(e.key==="Enter")$("#numOk").click()};
+}
+function connect(){
+ S.state="busy";S.tab="pedal";render();
+ setTimeout(()=>{S.state="conn";render(true);toast("TANK-Gv2_096 · "+t().conn)},1050);
+}
+function bind(){
+ const L=t();
+ const on=(id,fn)=>{const el=document.getElementById(id);if(el)el.onclick=fn};
+ on("connBtn",connect);
+ on("lastBtn",()=>{S.state="last";render()});
+ on("libBtn",()=>{S.tab="library";render()});
+ on("discBtn",()=>{S.state="disc";S.tab="pedal";S.dirty=false;render(true)});
+ on("undoBtn",()=>{S.dirty=false;render();toast(L.undo)});
+ on("saveBtn",()=>{S.dirty=false;render();toast(L.saved)});
+ on("ledChip",ledSheet);
+ on("bypassChip",()=>{S.bypass=!S.bypass;render()});
+ on("loopChip",()=>{S.loopback=!S.loopback;render()});
+ on("exitDemo",()=>{S.demo=false;if(S.state==="conn")S.state="disc";S.tab="pedal";render(true)});
+ on("paramsHead",()=>{S.paramsOpen=!S.paramsOpen;
+   const body=$("#paramsBody"),head=$("#paramsHead");
+   body.classList.toggle("closed",!S.paramsOpen);head.classList.toggle("open",S.paramsOpen);
+   head.setAttribute("aria-expanded",S.paramsOpen)});
+ on("diagHead",()=>{S.diagOpen=!S.diagOpen;render()});
+ on("autoReSw",()=>{S.autoRe=!S.autoRe;render()});
+ on("demoBtn",()=>{S.demo=!S.demo;if(S.demo){S.state="conn";S.tab="pedal"}render(true)});
+ on("copyDiag",()=>toast(L.copyDiag+" ✓"));
+ on("clearDiag",()=>toast(L.clearDiag+" ✓"));
+ on("kofiBtn",()=>toast("ko-fi.com/harleynascimento"));
+ on("importBtn",()=>toast(".atkg / .tkg"));
+ on("updBtn",()=>{
+   const bar=$("#updBar"),fill=bar.querySelector("i"),btn=$("#updBtn");
+   bar.style.display="block";btn.disabled=true;let p=0;
+   const iv=setInterval(()=>{p+=16;fill.style.width=Math.min(p,100)+"%";
+     btn.textContent=L.downloading+" "+Math.min(p,100)+"%";
+     if(p>=100){clearInterval(iv);btn.textContent=L.updateReady;toast(L.updateReady)}},220);
+ });
+ document.querySelectorAll("[data-lang]").forEach(b=>b.onclick=()=>{
+   S.langChoice=b.dataset.lang;
+   S.lang=S.langChoice==="sistema"?"pt":S.langChoice;
+   render();renderToolbar();toast(t().langOk);
+ });
+ document.querySelectorAll("[data-theme]").forEach(b=>b.onclick=()=>{S.theme=b.dataset.theme;render();renderToolbar()});
+ document.querySelectorAll("[data-switch]").forEach(b=>b.onclick=()=>{
+   const blk=S.blocks.find(x=>x.id===b.dataset.switch);blk.on=!blk.on;S.dirty=true;render()});
+ document.querySelectorAll("[data-typeval]").forEach(el=>el.onclick=()=>{
+   const b=S.blocks.find(x=>x.id===el.dataset.typeval);
+   if(b.amp)return pickSheet("amp");if(b.cab)return pickSheet("cab");
+   numberSheet(b.name,b.val,b.min,b.max,v=>{b.val=v;S.dirty=true})});
+ document.querySelectorAll("[data-typeparam]").forEach(el=>el.onclick=()=>{
+   const p=S.params.find(x=>x.id===el.dataset.typeparam);
+   numberSheet(t()[p.id],p.val,0,127,v=>{p.val=v;S.dirty=true})});
+ document.querySelectorAll("[data-param]").forEach(inp=>inp.oninput=()=>{
+   const p=S.params.find(x=>x.id===inp.dataset.param);p.val=+inp.value;
+   inp.style.setProperty("--fill",p.val/127*100+"%");
+   const pv=document.querySelector(`[data-typeparam="${p.id}"]`);if(pv)pv.textContent=p.val;
+   if(!S.dirty){S.dirty=true}
+ });
+ document.querySelectorAll("[data-param]").forEach(inp=>inp.onchange=()=>{S.keepScroll=$("#scroll").scrollTop;render()});
+ document.querySelectorAll("[data-slot]").forEach(el=>{
+   let timer=null,held=false;
+   el.addEventListener("pointerdown",()=>{held=false;timer=setTimeout(()=>{held=true;slotSheet(+el.dataset.slot)},520)});
+   ["pointerup","pointerleave","pointercancel"].forEach(ev=>el.addEventListener(ev,()=>clearTimeout(timer)));
+   el.onclick=e=>{
+     if(e.target.dataset.menu!==undefined&&e.target.classList.contains("menu")){slotSheet(+e.target.dataset.menu);return}
+     if(held)return;
+     S.cur=+el.dataset.slot;S.dirty=false;render();toast(`${code(S.cur)} · ${t().switched}`)};
+ });
+ document.querySelectorAll("[data-write]").forEach(b=>b.onclick=()=>toast(t().writePedal+" ✓"));
+ bindKnobs();
+}
+function bindKnobs(){
+ document.querySelectorAll("[data-knob]:not([data-bound])").forEach(el=>{el.dataset.bound="1";
+  const b=S.blocks.find(x=>x.id===el.dataset.knob);
+  let startY=0,startVal=0,drag=false;
+  el.addEventListener("pointerdown",e=>{drag=true;startY=e.clientY;startVal=b.val;el.setPointerCapture(e.pointerId);e.preventDefault()});
+  el.addEventListener("pointermove",e=>{
+   if(!drag)return;
+   const range=b.max-b.min,step=range>20?range/130:1;
+   let v=Math.round(startVal+(startY-e.clientY)*step);
+   v=Math.max(b.min,Math.min(b.max,v));
+   if(v!==b.val){b.val=v;S.dirty=true;
+     const wrap=el.parentElement;
+     const fresh=document.createElement("div");fresh.innerHTML=knobSVG(b);
+     el.replaceWith(fresh.firstElementChild);bindKnobs();
+     const val=wrap.querySelector(".bval");if(val)val.textContent=b.val;
+     const type=wrap.querySelector(".btype");
+     if(type&&(b.amp||b.cab))type.textContent=b.amp?AMPS[b.val-1]:CABS[b.val];
+   }});
+  const end=()=>{if(drag){drag=false;render()}};
+  el.addEventListener("pointerup",end);el.addEventListener("pointercancel",end);
+ });
+}
+function render(animateBar){
+ $("#screen").dataset.theme=S.theme;
+ $("#device").classList.toggle("tablet",S.tablet);
+ const view=S.tab==="presets"&&S.state==="conn"?viewPresets()
+  :S.tab==="library"?viewLibrary()
+  :S.tab==="settings"?viewSettings():viewPedal();
+ $("#scroll").innerHTML=topbar()+view;
+ $("#scroll").scrollTop=S.keepScroll||0;S.keepScroll=0;
+ renderBars(animateBar);
+ bind();
+}
+function seg(id,opts,cur){return `<div class="seg" id="${id}">${opts.map(o=>`<button data-v="${o[0]}" class="${cur===o[0]?"on":""}">${o[1]}</button>`).join("")}</div>`}
+function renderToolbar(){
+ const L=t();
+ $("#toolbar").innerHTML=`<span class="lbl">${L.preview}</span>`
+  +seg("segSize",[["phone",L.phone],["tablet",L.tablet]],S.tablet?"tablet":"phone")
+  +seg("segTheme",[["dark",L.dark],["oled",L.oled],["light",L.light]],S.theme)
+  +seg("segLang",[["pt","Português"],["en","English"],["es","Español"]],S.lang);
+ $("#note").textContent=L.note;
+ document.querySelectorAll("#segSize button").forEach(b=>b.onclick=()=>{S.tablet=b.dataset.v==="tablet";render();renderToolbar()});
+ document.querySelectorAll("#segTheme button").forEach(b=>b.onclick=()=>{S.theme=b.dataset.v;render();renderToolbar()});
+ document.querySelectorAll("#segLang button").forEach(b=>b.onclick=()=>{S.lang=b.dataset.v;S.langChoice=b.dataset.v;render();renderToolbar();toast(t().langOk)});
+}
+renderToolbar();render();
+
+</script>
+</body>
+</html>

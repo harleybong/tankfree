@@ -49,7 +49,7 @@ internal object CrashReportFormat {
             PrintWriter(writer).use { error.printStackTrace(it) }
         }.toString().trimEnd()
         val report = buildString {
-            appendLine("TankFree, diagnóstico da queda")
+            appendLine("Tonka, diagnóstico da queda")
             appendLine("Versão: $versionName (código $versionCode)")
             appendLine("Hora: $whenText")
             appendLine("Última etapa: ${stage.ifBlank { "não registrada" }}")

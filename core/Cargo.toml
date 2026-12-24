@@ -3,7 +3,7 @@ name = "tankfree-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Núcleo do TankFree: modelo de preset do Tank-G, quadros de leitura Bluetooth e importação e exportação local"
+description = "Núcleo do Tonka: modelo de preset do Tank-G, quadros de leitura Bluetooth e importação e exportação local"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
