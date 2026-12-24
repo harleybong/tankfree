@@ -342,6 +342,13 @@ class MainActivity : Activity() {
                 identity = ""
                 if (!loadLastRead()) source = Source.DESCONECTADO
                 else source = Source.MEMORIA
+                if (!demo && (tab == "Presets" || tab == "Biblioteca")) {
+                    tab = "Pedal"
+                    tabHistory.removeAll {
+                        it == "Presets" || it == "Biblioteca"
+                    }
+                    animateNextRender = true
+                }
                 if (!destroying && autoReconnect &&
                     lastPedalAddress.isNotBlank() && !dropRetryUsed
                 ) {
@@ -465,7 +472,24 @@ class MainActivity : Activity() {
         if (demo) {
             closeDemo()
         } else if (tabHistory.isNotEmpty()) {
-            tab = tabHistory.removeAt(tabHistory.lastIndex)
+            // História nunca aponta para aba que a barra atual
+            // não mostra: desconectado, Presets e Biblioteca
+            // viram Conectar, sem beco ao voltar de Ajustes.
+            var next = tabHistory.removeAt(tabHistory.lastIndex)
+            while (!connectedLike() &&
+                (next == "Presets" || next == "Biblioteca") &&
+                tabHistory.isNotEmpty()
+            ) {
+                next = tabHistory.removeAt(tabHistory.lastIndex)
+            }
+            tab = if (!connectedLike() &&
+                (next == "Presets" || next == "Biblioteca")
+            ) {
+                "Pedal"
+            } else {
+                next
+            }
+            animateNextRender = true
             render()
         } else if (tab != "Pedal") {
             tab = "Pedal"
@@ -476,7 +500,14 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun goTab(next: String) {
+    private fun goTab(rawNext: String) {
+        val next = if (!connectedLike() &&
+            (rawNext == "Presets" || rawNext == "Biblioteca")
+        ) {
+            "Pedal"
+        } else {
+            rawNext
+        }
         if (next == tab) return
         tabHistory.add(tab)
         tab = next
@@ -500,12 +531,19 @@ class MainActivity : Activity() {
 
     private fun navTap(name: String) {
         if (name == "Conectar") {
+            // Navegar primeiro e desenhar na hora, nas duas
+            // interfaces, celular e trilho do tablet. Antes a
+            // aba mudava por dentro sem redesenho e, com a
+            // reconexão já em andamento, o fluxo voltava cedo
+            // sem desenhar nada: Ajustes virava beco e o voltar
+            // caía no mesmo lugar.
             if (tab != "Pedal") {
                 tabHistory.add(tab)
                 tab = "Pedal"
                 animateNextRender = true
+                render()
             }
-            connectFlow()
+            if (!reconnecting) connectFlow()
         } else {
             goTab(name)
         }
@@ -2195,8 +2233,12 @@ class MainActivity : Activity() {
      * e sem etapa manual de testar leitura.
      */
     private fun connectFlow() {
-        if (tab != "Pedal") tab = "Pedal"
-        startReconnect(auto = false)
+        if (tab != "Pedal") {
+            tab = "Pedal"
+            animateNextRender = true
+            render()
+        }
+        if (!reconnecting) startReconnect(auto = false)
     }
 
     private fun reconnectButtonLabel(): String = when {
