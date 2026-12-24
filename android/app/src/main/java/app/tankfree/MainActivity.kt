@@ -252,10 +252,15 @@ class MainActivity : Activity() {
     private var preDemoBank: List<IntArray?>? = null
     private var preDemoBankWarning: String? = null
 
-    // APK já baixado esperando a permissão de instalar: ao voltar
-    // da tela do Android com a permissão dada, o instalador abre
-    // sozinho, sem baixar de novo nem perder o arquivo.
+    // APK já baixado esperando instalar. Guardado nas preferências
+    // com versão e tamanho, não só na memória: se o processo
+    // morrer na tela de permissão do Android ou o instalador não
+    // abrir, o botão Instalar continua visível nos Ajustes e nada
+    // baixa de novo enquanto o arquivo estiver íntegro.
     private var pendingInstallFile: File? = null
+    private var pendingInstallVersion: String? = null
+    private var pendingInstallSize: Long = 0L
+    private var awaitingInstallPermission = false
     private var destroying = false
 
     private lateinit var ble: BleClient
@@ -303,6 +308,7 @@ class MainActivity : Activity() {
             .coerceIn(0L, 10L * 60L * 1000L)
         loadDiagnostic()
         loadLocalNames()
+        restorePendingInstall(prefs)
         CrashCapture.breadcrumb("estado guardado carregado")
         ble = BleClient(
             this,
@@ -399,18 +405,98 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        restorePendingInstall(
+            getSharedPreferences("tankfree", MODE_PRIVATE)
+        )
         val file = pendingInstallFile
-        if (file != null && file.exists() && ApkInstaller.canInstall(this)) {
-            pendingInstallFile = null
-            if (!ApkInstaller.installApk(this, file)) {
-                Toast.makeText(
-                    this,
-                    I18n.tr("APK baixado, mas o instalador não abriu. " +
-                        "Toque em Procurar atualização para tentar de novo."),
-                    Toast.LENGTH_LONG,
-                ).show()
+        val version = pendingInstallVersion
+        if (awaitingInstallPermission && file != null && version != null &&
+            ApkInstaller.canInstall(this)
+        ) {
+            awaitingInstallPermission = false
+            savePendingInstall()
+            window.decorView.post {
+                if (!destroying) showInstallDialog(version, file)
             }
         }
+    }
+
+    private fun restorePendingInstall(
+        prefs: android.content.SharedPreferences,
+    ) {
+        val name = prefs.safeString("update_pendente_arquivo", null)
+            ?.take(80)
+        val version = prefs.safeString("update_pendente_versao", null)
+            ?.take(24)
+        val size = prefs.safeLong("update_pendente_tamanho", 0L)
+            .coerceAtLeast(0L)
+        awaitingInstallPermission =
+            prefs.safeBoolean("update_aguardando_permissao", false)
+        val file = name?.let { File(File(cacheDir, "update"), it) }
+        val state = UpdateFlow.pendingState(
+            pendingVersion = version,
+            currentVersion = BuildConfig.VERSION_NAME,
+            fileExists = file?.isFile == true,
+            fileSize = file?.length() ?: 0L,
+            expectedSize = size,
+        )
+        when (state) {
+            UpdateFlow.Pending.READY -> {
+                pendingInstallFile = file
+                pendingInstallVersion = version
+                pendingInstallSize = size
+            }
+            UpdateFlow.Pending.NONE -> {
+                pendingInstallFile = null
+                pendingInstallVersion = null
+                pendingInstallSize = 0L
+            }
+            else -> {
+                // Já instalada ou arquivo quebrado: limpa o estado
+                // para o botão nunca apontar para nada.
+                pendingInstallFile = null
+                pendingInstallVersion = null
+                pendingInstallSize = 0L
+                awaitingInstallPermission = false
+                prefs.edit()
+                    .remove("update_pendente_arquivo")
+                    .remove("update_pendente_versao")
+                    .remove("update_pendente_tamanho")
+                    .remove("update_aguardando_permissao")
+                    .apply()
+            }
+        }
+    }
+
+    private fun savePendingInstall() {
+        val prefs = getSharedPreferences("tankfree", MODE_PRIVATE)
+        val file = pendingInstallFile
+        val version = pendingInstallVersion
+        if (file == null || version == null) {
+            prefs.edit()
+                .remove("update_pendente_arquivo")
+                .remove("update_pendente_versao")
+                .remove("update_pendente_tamanho")
+                .remove("update_aguardando_permissao")
+                .apply()
+            return
+        }
+        prefs.edit()
+            .putString("update_pendente_arquivo", file.name)
+            .putString("update_pendente_versao", version)
+            .putLong("update_pendente_tamanho", pendingInstallSize)
+            .putBoolean(
+                "update_aguardando_permissao", awaitingInstallPermission
+            )
+            .apply()
+    }
+
+    private fun rememberDownloaded(version: String, file: File) {
+        pendingInstallFile = file
+        pendingInstallVersion = version
+        pendingInstallSize = file.length()
+        savePendingInstall()
+        if (tab == "Ajustes") render()
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -5609,6 +5695,27 @@ class MainActivity : Activity() {
                 muted,
             ).apply { setPadding(0, dp(6), 0, dp(8)) },
         )
+        val pendingFile = pendingInstallFile
+        val pendingVersion = pendingInstallVersion
+        if (pendingFile != null && pendingVersion != null &&
+            pendingFile.isFile
+        ) {
+            column.addView(
+                text(
+                    "Versão $pendingVersion já baixada neste aparelho.",
+                    13f,
+                    paper,
+                ).apply { setPadding(0, 0, 0, dp(8)) },
+            )
+            column.addView(
+                bigButton(
+                    "Instalar versão $pendingVersion baixada",
+                    primary = true,
+                ) {
+                    showInstallDialog(pendingVersion, pendingFile)
+                },
+            )
+        }
         column.addView(bigButton("Procurar atualização", primary = false) {
             checkUpdate(manual = true)
         })
@@ -6275,6 +6382,17 @@ class MainActivity : Activity() {
 
     private fun checkUpdate(manual: Boolean) {
         if (manual) {
+            restorePendingInstall(
+                getSharedPreferences("tankfree", MODE_PRIVATE)
+            )
+            val file = pendingInstallFile
+            val version = pendingInstallVersion
+            if (file != null && version != null && file.isFile) {
+                showInstallDialog(version, file)
+                return
+            }
+        }
+        if (manual) {
             Toast.makeText(
                 this, I18n.tr("Procurando atualização."), Toast.LENGTH_SHORT
             ).show()
@@ -6337,6 +6455,12 @@ class MainActivity : Activity() {
     }
 
     private fun downloadAndInstall(release: UpdateChecker.Release) {
+        val cached = UpdateChecker.cachedApk(this, release)
+        if (cached != null) {
+            rememberDownloaded(release.version, cached)
+            showInstallDialog(release.version, cached)
+            return
+        }
         if (release.apkUrl == null) {
             AlertDialog.Builder(this)
                 .setTitle(I18n.tr("Sem APK na versão nova"))
@@ -6411,31 +6535,83 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    /** Abre o instalador, ou pede a permissão e retoma ao voltar. */
+    /**
+     * Download pronto vira estado visível com botão Instalar, nas
+     * duas interfaces e com X para fechar. Nunca depende só de o
+     * instalador abrir sozinho: se a permissão ou o intent falhar,
+     * o motivo aparece, tentar de novo usa o mesmo arquivo e o
+     * botão continua nos Ajustes.
+     */
     private fun installDownloaded(release: UpdateChecker.Release, file: File) {
+        rememberDownloaded(release.version, file)
+        showInstallDialog(release.version, file)
+    }
+
+    private fun showInstallDialog(version: String, file: File) {
+        rememberDownloaded(version, file)
+        AlertDialog.Builder(this)
+            .setTitle(I18n.tr("Atualização baixada"))
+            .setMessage(
+                I18n.tr(
+                    "A versão $version já baixou neste aparelho. " +
+                        "Toque em Instalar agora para abrir o " +
+                        "instalador do Android."
+                )
+            )
+            .setPositiveButton(I18n.tr("Instalar agora")) { _, _ ->
+                tryInstall(version, file)
+            }
+            .setNegativeButton(I18n.tr("Depois"), null)
+            .showSafely()
+    }
+
+    private fun tryInstall(version: String, file: File) {
+        rememberDownloaded(version, file)
         if (!ApkInstaller.canInstall(this)) {
-            pendingInstallFile = file
-            Toast.makeText(
-                this,
-                I18n.tr("APK da versão ${release.tag} baixado. Permita instalar " +
-                    "apps desta fonte e o instalador abre ao voltar."),
-                Toast.LENGTH_LONG,
-            ).show()
-            ApkInstaller.requestPermission(this)
+            AlertDialog.Builder(this)
+                .setTitle(I18n.tr("Permita instalar"))
+                .setMessage(
+                    I18n.tr(
+                        "O Android precisa da sua permissão para o " +
+                            "Tonka instalar a versão $version já " +
+                            "baixada. Ao voltar, o botão Instalar " +
+                            "continua aqui, sem baixar de novo."
+                    )
+                )
+                .setPositiveButton(I18n.tr("Permitir instalar")) { _, _ ->
+                    awaitingInstallPermission = true
+                    savePendingInstall()
+                    val error = ApkInstaller.requestPermission(this)
+                    if (error != null) {
+                        awaitingInstallPermission = false
+                        savePendingInstall()
+                        showInstallError(version, file, error)
+                    }
+                }
+                .setNegativeButton(I18n.tr("Depois"), null)
+                .showSafely()
             return
         }
-        if (!ApkInstaller.installApk(this, file)) {
-            AlertDialog.Builder(this)
-                .setTitle(I18n.tr("O instalador não abriu"))
-                .setMessage(
-                    I18n.tr("O APK da versão ${release.tag} baixou, mas o " +
-                        "instalador do Android não abriu.")
-                )
-                .setPositiveButton(I18n.tr("Tentar de novo")) { _, _ ->
-                    installDownloaded(release, file)
-                }
-                .setNegativeButton(I18n.tr("Fechar"), null)
-                .showSafely()
+        val error = ApkInstaller.installApk(this, file)
+        if (error != null) {
+            addDiagnostic("Instalador não abriu: $error")
+            showInstallError(version, file, error)
         }
+    }
+
+    private fun showInstallError(version: String, file: File, error: String) {
+        AlertDialog.Builder(this)
+            .setTitle(I18n.tr("O instalador não abriu"))
+            .setMessage(
+                I18n.tr(
+                    "A versão $version continua baixada neste " +
+                        "aparelho. Motivo: $error"
+                )
+            )
+            .setPositiveButton(I18n.tr("Tentar de novo")) { _, _ ->
+                tryInstall(version, file)
+            }
+            .setNegativeButton(I18n.tr("Fechar"), null)
+            .showSafely()
     }
 }

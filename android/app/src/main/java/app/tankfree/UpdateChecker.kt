@@ -76,10 +76,7 @@ object UpdateChecker {
                 // tankfree-versão.apk é aceito como segunda opção,
                 // para release publicada antes da renomeação para
                 // Tonka continuar instalável pelo atualizador.
-                val wanted = listOf(
-                    "tonka-$version.apk",
-                    "tankfree-$version.apk",
-                )
+                val wanted = UpdateFlow.assetNames(version)
                 var fallback: JSONObject? = null
                 for (candidate in wanted) {
                     for (i in 0 until assets.length()) {
@@ -112,26 +109,21 @@ object UpdateChecker {
         }
     }
 
-    fun isNewer(current: String, latest: String): Boolean {
-        val cur = current.trim().trimStart('v', 'V')
-        val lat = latest.trim().trimStart('v', 'V')
-        if (cur == lat) return false
-        val curParts = cur.split("-", limit = 2)
-        val latParts = lat.split("-", limit = 2)
-        val cmp = compareNumeric(curParts[0], latParts[0])
-        if (cmp != 0) return cmp < 0
-        return curParts.size > 1 && latParts.size == 1
-    }
+    fun isNewer(current: String, latest: String): Boolean =
+        UpdateFlow.isNewer(current, latest)
 
-    private fun compareNumeric(a: String, b: String): Int {
-        val ap = a.split(".").map { it.toIntOrNull() ?: 0 }
-        val bp = b.split(".").map { it.toIntOrNull() ?: 0 }
-        val n = maxOf(ap.size, bp.size)
-        for (i in 0 until n) {
-            val d = (ap.getOrElse(i) { 0 }) - (bp.getOrElse(i) { 0 })
-            if (d != 0) return d
+    /** APK já baixado e íntegro desta versão, sem baixar de novo. */
+    fun cachedApk(ctx: Context, release: Release): File? {
+        val dir = File(ctx.cacheDir, "update")
+        for (name in UpdateFlow.assetNames(release.version)) {
+            val file = File(dir, name)
+            if (file.isFile && file.length() > 0L &&
+                (release.apkSize <= 0L || file.length() == release.apkSize)
+            ) {
+                return file
+            }
         }
-        return 0
+        return null
     }
 
     /**
@@ -146,11 +138,9 @@ object UpdateChecker {
     ): File {
         val url = release.apkUrl
             ?: throw IOException("A versão nova não trouxe APK para baixar.")
-        val wantedName = "tonka-${release.version}.apk"
-        val legacyName = "tankfree-${release.version}.apk"
         val name = release.apkName
-            ?.takeIf { it == wantedName || it == legacyName }
-            ?: wantedName
+            ?.takeIf { UpdateFlow.isAssetName(it, release.version) }
+            ?: "tonka-${release.version}.apk"
         val dir = File(ctx.cacheDir, "update").apply { mkdirs() }
         val partial = File(dir, "$name.part")
         val out = File(dir, name)

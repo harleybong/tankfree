@@ -3,6 +3,7 @@ package app.tankfree
 import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -16,8 +17,12 @@ import java.io.File
  * Padrão provado do PairFree: o URI vai também no ClipData do
  * intent, porque só a bandeira de concessão não atravessa para o
  * processo do instalador em vários aparelhos, e aí o instalador
- * abre sem conseguir ler o arquivo. Sem permissão de instalar,
- * quem chama guarda o arquivo e retoma ao voltar dos Ajustes.
+ * abre sem conseguir ler o arquivo. Concessão explícita para cada
+ * instalador candidato entra junto.
+ *
+ * Nenhuma falha é engolida: permissão e instalador devolvem o
+ * motivo para a tela mostrar com tentar de novo, e o APK baixado
+ * continua guardado com botão Instalar visível nos Ajustes.
  */
 object ApkInstaller {
 
@@ -26,19 +31,51 @@ object ApkInstaller {
             activity.packageManager.canRequestPackageInstalls()
 
     /** Tela do Android para permitir instalar a partir do Tonka. */
-    fun requestPermission(activity: Activity) {
-        try {
-            activity.startActivity(
-                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                    data = Uri.parse("package:${activity.packageName}")
-                }
-            )
-        } catch (_: Exception) {
+    fun requestPermission(activity: Activity): String? {
+        val intents = listOf(
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                data = Uri.parse("package:${activity.packageName}")
+            },
+            Intent(Settings.ACTION_SECURITY_SETTINGS),
+        )
+        var lastError: String? = null
+        for (intent in intents) {
+            try {
+                activity.startActivity(intent)
+                return null
+            } catch (e: Exception) {
+                lastError = e.message
+            }
         }
+        return lastError ?: "sem tela de permissão"
     }
 
-    fun installApk(activity: Activity, file: File): Boolean {
-        if (!canInstall(activity)) return false
+    /** Null se o instalador abriu, motivo em português se não. */
+    fun installApk(activity: Activity, file: File): String? {
+        if (!file.isFile || file.length() <= 0L) {
+            return "O arquivo baixado sumiu ou ficou vazio."
+        }
+        val archive = try {
+            @Suppress("DEPRECATION")
+            activity.packageManager.getPackageArchiveInfo(file.path, 0)
+        } catch (e: Exception) {
+            null
+        } ?: return "O arquivo baixado não é um APK válido."
+        if (archive.packageName != activity.packageName) {
+            return "O APK baixado é de outro aplicativo."
+        }
+        val archiveCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            archive.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            archive.versionCode.toLong()
+        }
+        if (archiveCode <= BuildConfig.VERSION_CODE.toLong()) {
+            return "O APK baixado não é mais novo que a versão instalada."
+        }
+        if (!canInstall(activity)) {
+            return "Falta permitir instalar apps desta fonte."
+        }
         return try {
             val uri = Uri.parse(
                 "content://${activity.packageName}.fileprovider/update/${file.name}"
@@ -51,10 +88,11 @@ object ApkInstaller {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            // Concessão explícita para cada instalador candidato,
-            // além da bandeira e do ClipData.
             val targets = activity.packageManager
-                .queryIntentActivities(intent, 0)
+                .queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            if (targets.isEmpty()) {
+                return "Nenhum instalador do Android foi encontrado."
+            }
             for (target in targets) {
                 try {
                     activity.grantUriPermission(
@@ -66,9 +104,9 @@ object ApkInstaller {
                 }
             }
             activity.startActivity(intent)
-            true
-        } catch (_: Exception) {
-            false
+            null
+        } catch (e: Exception) {
+            e.message ?: "O instalador do Android não abriu."
         }
     }
 }
