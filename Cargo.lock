@@ -186,7 +186,7 @@ dependencies = [
 
 [[package]]
 name = "tankfree-android"
-version = "2.0.3"
+version = "2.5.0"
 dependencies = [
  "jni",
  "serde_json",
@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "tankfree-core"
-version = "2.0.3"
+version = "2.5.0"
 dependencies = [
  "serde",
  "serde_json",

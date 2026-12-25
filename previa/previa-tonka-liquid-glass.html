@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tonka liquid glass, prévia</title>
+<style>
+*{box-sizing:border-box;margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+body{min-height:100vh;display:flex;flex-direction:column;align-items:center;gap:14px;padding:22px 12px;background:#141013;color:#f5ecec}
+h1{font-size:17px;font-weight:650} p.sub{font-size:13px;color:#c9b8ba;max-width:430px;text-align:center;line-height:1.45}
+.controls{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.controls button{border:1px solid #4a3438;background:#241a1d;color:#f5ecec;border-radius:999px;padding:8px 14px;font-size:13px;cursor:pointer}
+.controls button.on{background:#e63946;border-color:#e63946;color:#fff;font-weight:650}
+.phone{width:min(392px,94vw);aspect-ratio:392/812;border-radius:46px;padding:10px;background:#000;box-shadow:0 30px 70px rgba(0,0,0,.65),inset 0 0 0 2px #3a3a3c}
+.screen{position:relative;height:100%;border-radius:38px;overflow:hidden;display:flex;flex-direction:column;
+ --ink:#fff5f5;--mut:#e8c9cc;--glass:rgba(255,255,255,.10);--glass2:rgba(255,255,255,.16);
+ --edge:rgba(255,255,255,.38);--red:#ff4d5e;color:var(--ink)}
+.screen.light{--ink:#2b1418;--mut:#7a565c;--glass:rgba(255,255,255,.42);--glass2:rgba(255,255,255,.58);--edge:rgba(255,255,255,.85);--red:#d61f30}
+.screen.oled{--glass:rgba(255,255,255,.05);--glass2:rgba(255,255,255,.09);--edge:rgba(255,255,255,.28)}
+.bg{position:absolute;inset:-40px;background:
+ radial-gradient(420px 320px at 85% -5%,rgba(230,57,70,.85),transparent 65%),
+ radial-gradient(380px 420px at -10% 55%,rgba(140,20,35,.9),transparent 65%),
+ radial-gradient(300px 260px at 90% 95%,rgba(255,120,90,.45),transparent 65%),
+ linear-gradient(160deg,#3a1218,#1c0d11 55%,#120a0d);
+ filter:blur(28px) saturate(1.25)}
+.screen.light .bg{background:
+ radial-gradient(420px 320px at 85% -5%,rgba(255,120,130,.75),transparent 65%),
+ radial-gradient(380px 420px at -10% 55%,rgba(255,180,170,.9),transparent 65%),
+ radial-gradient(300px 260px at 90% 95%,rgba(255,210,180,.8),transparent 65%),
+ linear-gradient(160deg,#f7e9e7,#f3dedd 55%,#eed6d4)}
+.screen.oled .bg{background:
+ radial-gradient(420px 320px at 85% -5%,rgba(160,25,40,.5),transparent 65%),
+ linear-gradient(160deg,#000,#000)}
+.content{position:relative;flex:1;display:flex;flex-direction:column;padding:22px 18px 104px;overflow:hidden}
+.top{display:flex;justify-content:space-between;align-items:center}
+.logo{font-size:21px;font-weight:750;letter-spacing:.2px}.logo span{color:var(--red)}
+.pill{display:flex;align-items:center;gap:7px;font-size:12px;padding:7px 12px;border-radius:999px;
+ background:var(--glass);border:1px solid var(--edge);backdrop-filter:blur(18px) saturate(1.6);-webkit-backdrop-filter:blur(18px) saturate(1.6);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 8px 24px rgba(0,0,0,.18)}
+.dot{width:8px;height:8px;border-radius:50%;background:#43d17c;box-shadow:0 0 10px #43d17c}
+.preset{margin-top:26px}
+.preset small{font-size:11px;letter-spacing:2px;color:var(--mut);font-weight:650}
+.preset h2{font-size:34px;font-weight:750;line-height:1.1;margin-top:4px}
+.preset .where{font-size:13px;color:var(--mut);margin-top:4px}
+.glass{background:var(--glass);border:1px solid var(--edge);border-radius:26px;
+ backdrop-filter:blur(22px) saturate(1.7);-webkit-backdrop-filter:blur(22px) saturate(1.7);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(255,255,255,.08),0 18px 40px rgba(0,0,0,.22)}
+.bypass{margin-top:20px;padding:14px 18px;display:flex;align-items:center;justify-content:space-between}
+.bypass b{font-size:16px}.bypass small{display:block;color:var(--mut);font-size:12px;margin-top:2px}
+.switch{width:58px;height:34px;border-radius:999px;border:1px solid var(--edge);background:var(--glass2);position:relative;cursor:pointer;flex:none}
+.switch i{position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;transition:.25s;box-shadow:0 3px 10px rgba(0,0,0,.3)}
+.switch.on{background:var(--red)}.switch.on i{left:27px}
+.chain{display:flex;gap:8px;margin-top:18px}
+.blk{flex:1;text-align:center;padding:12px 2px 10px;border-radius:18px;cursor:pointer;user-select:none;
+ background:var(--glass);border:1px solid var(--edge);backdrop-filter:blur(18px) saturate(1.6);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.45);transition:.2s}
+.blk .led{width:7px;height:7px;border-radius:50%;margin:0 auto 7px;background:var(--red);box-shadow:0 0 9px var(--red)}
+.blk.off{opacity:.45}.blk.off .led{background:transparent;box-shadow:none;border:1px solid var(--mut)}
+.blk span{font-size:11px;font-weight:650}
+.blk.sel{outline:2px solid var(--red);outline-offset:-2px}
+.focus{margin-top:18px;padding:20px;text-align:center;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.focus h3{font-size:15px;letter-spacing:1.5px;color:var(--mut);font-weight:700}
+.knobwrap{position:relative;width:190px;height:190px;margin:14px 0 6px;touch-action:none;cursor:grab}
+.knobwrap:active{cursor:grabbing}
+.knobwrap svg{width:100%;height:100%}
+.knob{position:absolute;inset:34px;border-radius:50%;
+ background:radial-gradient(circle at 32% 26%,rgba(255,255,255,.75),rgba(255,255,255,.14) 42%,rgba(0,0,0,.22) 100%),var(--glass2);
+ border:1px solid var(--edge);backdrop-filter:blur(14px) saturate(1.7);
+ box-shadow:inset 0 2px 3px rgba(255,255,255,.65),inset 0 -14px 24px rgba(0,0,0,.25),0 20px 36px rgba(0,0,0,.3)}
+.knob i{position:absolute;left:50%;top:9px;width:5px;height:22px;border-radius:3px;background:var(--red);transform:translateX(-50%);box-shadow:0 0 10px var(--red)}
+.val{font-size:21px;font-weight:750}.val small{display:block;font-size:12px;color:var(--mut);font-weight:600;margin-top:2px}
+.params{margin-top:14px;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;font-size:14px;font-weight:650;cursor:pointer}
+.params span{color:var(--mut)}
+.nav{position:absolute;left:18px;right:18px;bottom:20px;display:flex;padding:8px;border-radius:999px;
+ background:var(--glass);border:1px solid var(--edge);backdrop-filter:blur(26px) saturate(1.8);-webkit-backdrop-filter:blur(26px) saturate(1.8);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 20px 44px rgba(0,0,0,.3)}
+.nav div{flex:1;text-align:center;font-size:12px;font-weight:650;padding:10px 0;border-radius:999px;color:var(--mut);cursor:pointer}
+.nav div.on{background:var(--glass2);color:var(--ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 6px 18px rgba(0,0,0,.18)}
+/* Palco limpo: grade de blocos em vez de foco único */
+.grid{display:none;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:18px}
+.mini{padding:16px 8px 13px;text-align:center;cursor:pointer;user-select:none}
+.mini .ring{width:64px;height:64px;margin:0 auto 8px;border-radius:50%;position:relative;
+ background:radial-gradient(circle at 32% 26%,rgba(255,255,255,.7),rgba(255,255,255,.12) 45%,rgba(0,0,0,.2)),var(--glass2);
+ border:1px solid var(--edge);box-shadow:inset 0 2px 3px rgba(255,255,255,.6),0 12px 24px rgba(0,0,0,.25)}
+.mini .ring i{position:absolute;left:50%;top:5px;width:4px;height:15px;border-radius:2px;background:var(--red);transform:translateX(-50%)}
+.mini b{font-size:12px;display:block}.mini small{font-size:11px;color:var(--mut)}
+.mini.off{opacity:.45}
+.screen.palco .chain,.screen.palco .focus{display:none}
+.screen.palco .grid{display:grid}
+.hint{font-size:12px;color:#a98f93;text-align:center;max-width:430px;line-height:1.5}
+</style></head><body>
+<h1>Tonka liquid glass</h1>
+<p class="sub">Prévia para aprovação. Mesma estrutura das duas interfaces aprovadas, vidro translúcido com desfoque e borda luminosa sobre fundo vermelho escuro desfocado. Escolha nos Ajustes, sem substituir o normal.</p>
+<div class="controls">
+ <button id="bFocada" class="on" onclick="setMode('focada')">Focada</button>
+ <button id="bPalco" onclick="setMode('palco')">Palco limpo</button>
+ <button onclick="setTheme('dark',this)" class="on th">Escuro</button>
+ <button onclick="setTheme('light',this)" class="th">Claro</button>
+ <button onclick="setTheme('oled',this)" class="th">OLED</button>
+</div>
+<div class="phone"><div class="screen" id="screen">
+ <div class="bg"></div>
+ <div class="content">
+  <div class="top"><div class="logo">Tonka<span>.</span></div>
+   <div class="pill"><span class="dot"></span>TANK-Gv2_096</div></div>
+  <div class="preset"><small>PRESET ATUAL</small><h2>Limpo de palco</h2>
+   <div class="where">Banco 3 · Slot B</div></div>
+  <div class="glass bypass"><div><b>Bypass</b><small id="bypassState">Desligado, som do preset</small></div>
+   <div class="switch" id="bypassSw" role="switch" aria-checked="false" aria-label="Bypass" onclick="toggleBypass()"><i></i></div></div>
+  <div class="chain" id="chain"></div>
+  <div class="grid" id="grid"></div>
+  <div class="glass focus">
+   <h3 id="focusName">AMP</h3>
+   <div class="knobwrap" id="knobwrap" title="Arraste para cima e para baixo">
+    <svg viewBox="0 0 190 190"><circle cx="95" cy="95" r="84" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="5" stroke-linecap="round" stroke-dasharray="395 999" transform="rotate(135 95 95)"/>
+    <circle id="arc" cx="95" cy="95" r="84" fill="none" stroke="#ff4d5e" stroke-width="5" stroke-linecap="round" transform="rotate(135 95 95)"/></svg>
+    <div class="knob" id="knob"><i></i></div>
+   </div>
+   <div class="val"><span id="valNum">4</span><small id="valName">Brit Crunch</small></div>
+  </div>
+  <div class="glass params"><span>Parâmetros completos</span><span>⌄</span></div>
+ </div>
+ <nav class="nav"><div class="on">Pedal</div><div>Presets</div><div>Biblioteca</div><div>Ajustes</div></nav>
+</div></div>
+<p class="hint">Na prévia: arraste a rodinha para cima e para baixo e ela anda posição por posição, sem saltar. Toque duas vezes num bloco da cadeia ou da grade para ligar e desligar. Bypass sempre visível na tela principal.</p>
+<script>
+const blocks=[["Gate","42",true],["Amp","4",true],["Cab","3",true],["Mod","Off",false],["Delay","36",true],["Reverb","58",true]];
+const amps=["Clean Twin","Tweed","Brit Clean","Brit Crunch","Plexi","Hi Gain","Metal","Boutique","Acoustic"];
+let sel=1,amp=4;
+const chain=document.getElementById('chain'),grid=document.getElementById('grid');
+blocks.forEach((b,i)=>{
+ const d=document.createElement('div');d.className='blk'+(b[2]?'':' off')+(i===sel?' sel':'');
+ d.innerHTML='<div class="led"></div><span>'+b[0]+'</span>';d.title='Toque duplo liga e desliga';
+ d.onclick=()=>{sel=i;document.getElementById('focusName').textContent=b[0].toUpperCase();paint()};
+ d.ondblclick=()=>{b[2]=!b[2];paint()};chain.appendChild(d);
+ const m=document.createElement('div');m.className='glass mini'+(b[2]?'':' off');
+ m.innerHTML='<div class="ring"><i></i></div><b>'+b[0]+'</b><small>'+b[1]+'</small>';
+ m.ondblclick=()=>{b[2]=!b[2];paint()};grid.appendChild(m);
+});
+function paint(){
+ [...chain.children].forEach((d,i)=>{d.className='blk'+(blocks[i][2]?'':' off')+(i===sel?' sel':'')});
+ [...grid.children].forEach((d,i)=>{d.className='glass mini'+(blocks[i][2]?'':' off')});
+ const frac=(amp-1)/8,arc=document.getElementById('arc');
+ arc.setAttribute('stroke-dasharray',(395*frac)+' 999');
+ document.getElementById('knob').style.transform='rotate('+(-135+270*frac)+'deg)';
+ document.getElementById('valNum').textContent=amp;
+ document.getElementById('valName').textContent=amps[amp-1];
+}
+function setMode(m){const s=document.getElementById('screen');
+ s.classList.toggle('palco',m==='palco');
+ document.getElementById('bFocada').classList.toggle('on',m==='focada');
+ document.getElementById('bPalco').classList.toggle('on',m==='palco');}
+function setTheme(t,btn){const s=document.getElementById('screen');
+ s.classList.remove('light','oled');if(t!=='dark')s.classList.add(t);
+ document.querySelectorAll('.th').forEach(b=>b.classList.remove('on'));btn.classList.add('on');}
+function toggleBypass(){const sw=document.getElementById('bypassSw'),on=sw.classList.toggle('on');
+ sw.setAttribute('aria-checked',on);
+ document.getElementById('bypassState').textContent=on?'Ligado, som limpo direto':'Desligado, som do preset';}
+let dragY=null,acc=0;
+const kw=document.getElementById('knobwrap');
+kw.addEventListener('pointerdown',e=>{dragY=e.clientY;acc=0;kw.setPointerCapture(e.pointerId)});
+kw.addEventListener('pointermove',e=>{if(dragY===null)return;
+ acc+=dragY-e.clientY;dragY=e.clientY;
+ while(acc>=30){amp=Math.min(9,amp+1);acc-=30;paint()}
+ while(acc<=-30){amp=Math.max(1,amp-1);acc+=30;paint()}});
+kw.addEventListener('pointerup',()=>dragY=null);
+paint();
+</script></body></html>

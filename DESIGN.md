@@ -1,6 +1,6 @@
 ---
 app: Tonka
-versao: 2.0.3
+versao: 2.5.0
 padrao_inicial: palco-limpo-claro
 interfaces:
   palco-limpo:
@@ -109,3 +109,23 @@ principal, conectado ou na demonstração, chave e estado
 sempre visíveis, nunca dentro de parâmetros. Toque duplo num
 bloco liga e desliga a modificação, Gate, Amp, Cab, Mod,
 Delay e Reverb; na Focada o toque simples continua focando.
+
+## Liquid glass, 2.5.0
+
+Prévia aprovada em previa/previa-tonka-liquid-glass.html.
+Opção nos Ajustes, seção Estilo, Normal ou Liquid glass,
+guardada neste aparelho e aplicada na hora nas duas
+interfaces, sem substituir o normal. Mesma estrutura do
+Palco limpo e da Focada: cartões, cadeia, rodinha, bypass,
+parâmetros e barra viram vidro translúcido com borda
+luminosa sobre fundo vermelho desfocado com brilhos radiais
+no canto superior direito, na esquerda e no canto inferior
+direito. Escuro: vidro branco a 10 e 16 por cento, borda a
+38, texto #FFF5F5, secundário #E8C9CC, vermelho #FF4D5E.
+Claro: vidro branco a 42 e 58 por cento, borda a 85, texto
+#2B1418, secundário #7A565C, vermelho #D61F30. OLED: fundo
+preto puro, vidro a 5 e 9 por cento, borda a 28, um brilho
+vermelho contido no topo. Rodinha de vidro com brilho no
+canto e marca vermelha. Barra flutuante de vidro com item
+ativo em vidro mais claro, sem vermelho cheio. Tablet segue
+a mesma pele no trilho e nas duas colunas.

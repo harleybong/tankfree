@@ -1,0 +1,11 @@
+Lapp/tankfree/TonkaApp;
+Lapp/tankfree/MainActivity;
+Lapp/tankfree/CrashCapture;
+Lapp/tankfree/I18n;
+Lapp/tankfree/I18nData;
+Lapp/tankfree/StoredStateKt;
+Lapp/tankfree/PresetGuard;
+Lapp/tankfree/KnobGesture;
+Lapp/tankfree/DoubleTapTracker;
+HSPLapp/tankfree/MainActivity;-><init>()V
+HSPLapp/tankfree/MainActivity;->onCreate(Landroid/os/Bundle;)V

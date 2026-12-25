@@ -95,6 +95,9 @@ class MainActivity : Activity() {
     // ou OLED que tinha escolhido antes da renomeação.
     private var interfaceMode = "palco"
     private var appearance = "claro"
+    // Liquid glass: pele de vidro translúcido sobre as duas
+    // interfaces, escolha nos Ajustes, sem substituir o normal.
+    private var glassMode = false
     private val focada: Boolean get() = interfaceMode == "focada"
     private val oled: Boolean get() = appearance == "oled"
     private val lightTheme: Boolean get() = appearance == "claro"
@@ -117,9 +120,51 @@ class MainActivity : Activity() {
 
     private fun c(hex: String): Int = Color.parseColor(hex)
 
-    // Cores exatas das prévias aprovadas C e F, nos três temas.
+    // Cores exatas das prévias aprovadas C e F, nos três temas,
+    // e do liquid glass aprovado em 25/12/2026. A paleta fica
+    // guardada e só recalcula quando interface, aparência ou
+    // estilo mudam: antes cada acesso remontava a paleta inteira
+    // com parse de cor, dezenas de vezes por redesenho.
+    private var cachedPalette: Palette? = null
+    private var cachedPaletteKey = ""
     private val pal: Palette
-        get() = when {
+        get() {
+            val key = interfaceMode + "|" + appearance + "|" + glassMode
+            cachedPalette?.let { if (key == cachedPaletteKey) return it }
+            val built = buildPalette()
+            cachedPalette = built
+            cachedPaletteKey = key
+            return built
+        }
+
+    private fun buildPalette(): Palette = when {
+            glassMode && oled -> Palette(
+                c("#000000"), c("#000000"),
+                Color.argb(13, 255, 255, 255),
+                Color.argb(23, 255, 255, 255),
+                Color.argb(71, 255, 255, 255),
+                c("#FFF5F5"), c("#F3DDE0"), c("#E8C9CC"),
+                c("#D8B4B9"), c("#FF4D5E"), c("#FF7A87"), c("#FFB3BA"),
+                Color.argb(23, 255, 255, 255),
+            )
+            glassMode && lightTheme -> Palette(
+                c("#F3DEDD"), c("#F7E9E7"),
+                Color.argb(107, 255, 255, 255),
+                Color.argb(148, 255, 255, 255),
+                Color.argb(217, 255, 255, 255),
+                c("#2B1418"), c("#4A2A30"), c("#7A565C"),
+                c("#8A646B"), c("#D61F30"), c("#B81F30"), c("#8F1D29"),
+                Color.argb(148, 255, 255, 255),
+            )
+            glassMode -> Palette(
+                c("#1C0D11"), c("#3A1218"),
+                Color.argb(26, 255, 255, 255),
+                Color.argb(41, 255, 255, 255),
+                Color.argb(97, 255, 255, 255),
+                c("#FFF5F5"), c("#F3DDE0"), c("#E8C9CC"),
+                c("#D8B4B9"), c("#FF4D5E"), c("#FF7A87"), c("#FFB3BA"),
+                Color.argb(41, 255, 255, 255),
+            )
             focada && oled -> Palette(
                 c("#000000"), c("#000000"), c("#000000"), c("#0A0A0A"),
                 c("#2C2C2C"), c("#FFFFFF"), c("#E8E8E8"), c("#C9C9C9"),
@@ -298,6 +343,7 @@ class MainActivity : Activity() {
                 "normal" -> "escuro"
                 else -> "claro"
             }
+        glassMode = prefs.safeBoolean("liquid_glass", false)
         paramsOpenPalco = prefs.safeBoolean("parametros_palco", true)
         paramsOpenFocada = prefs.safeBoolean("parametros_focada", false)
         focusBlock = (prefs.safeLong("bloco_foco", 1L).toInt())
@@ -397,7 +443,12 @@ class MainActivity : Activity() {
             if (!destroying) showSavedCrashIfAny()
         }, 350)
         handleShortcutIntent(intent)
-        maybeCheckUpdate()
+        // Checagem de atualização fora do caminho de abertura:
+        // a tela desenha e a reconexão começa primeiro, a rede
+        // da atualização espera alguns segundos.
+        window.decorView.postDelayed({
+            if (!destroying) maybeCheckUpdate()
+        }, 4_000)
         // Abrir o app reconecta no último pedal e lê sozinho,
         // sem passar por Ajustes e sem botão de testar leitura.
         if (autoReconnect && lastPedalAddress.isNotBlank()) {
@@ -850,6 +901,10 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
+    private val boldTypeface: Typeface by lazy {
+        Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+
     private fun text(
         s: String,
         size: Float,
@@ -860,7 +915,7 @@ class MainActivity : Activity() {
         text = I18n.tr(s)
         textSize = size
         setTextColor(color)
-        if (bold) typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        if (bold) typeface = boldTypeface
         if (spacing != 0f) letterSpacing = spacing
         includeFontPadding = false
     }
@@ -875,10 +930,84 @@ class MainActivity : Activity() {
 
     private inner class StageBackground : Drawable() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        // Brilhos do fundo guardados por tamanho e modo: criar
+        // gradiente a cada desenho era alocação no caminho quente.
+        private var glowKey = ""
+        private var glows: List<RadialGradient> = emptyList()
+
+        private fun glowShaders(w: Int, h: Int): List<RadialGradient> {
+            val key = "$w|$h|$glassMode|$appearance|$focada"
+            if (key == glowKey) return glows
+            glowKey = key
+            glows = if (!glassMode) {
+                emptyList()
+            } else if (oled) {
+                listOf(
+                    RadialGradient(
+                        w * 0.85f, 0f, maxOf(1f, w * 1.05f),
+                        intArrayOf(Color.argb(128, 160, 25, 40), Color.TRANSPARENT),
+                        floatArrayOf(0f, 0.65f), Shader.TileMode.CLAMP,
+                    ),
+                )
+            } else if (lightTheme) {
+                listOf(
+                    RadialGradient(
+                        w * 0.85f, 0f, maxOf(1f, w * 1.05f),
+                        intArrayOf(Color.argb(191, 255, 120, 130), Color.TRANSPARENT),
+                        floatArrayOf(0f, 0.65f), Shader.TileMode.CLAMP,
+                    ),
+                    RadialGradient(
+                        0f, h * 0.55f, maxOf(1f, w * 0.95f),
+                        intArrayOf(Color.argb(230, 255, 180, 170), Color.TRANSPARENT),
+                        floatArrayOf(0f, 0.65f), Shader.TileMode.CLAMP,
+                    ),
+                    RadialGradient(
+                        w * 0.9f, h.toFloat(), maxOf(1f, w * 0.8f),
+                        intArrayOf(Color.argb(204, 255, 210, 180), Color.TRANSPARENT),
+                        floatArrayOf(0f, 0.65f), Shader.TileMode.CLAMP,
+                    ),
+                )
+            } else {
+                listOf(
+                    RadialGradient(
+                        w * 0.85f, 0f, maxOf(1f, w * 1.05f),
+                        intArrayOf(Color.argb(217, 230, 57, 70), Color.TRANSPARENT),
+                        floatArrayOf(0f, 0.65f), Shader.TileMode.CLAMP,
+                    ),
+                    RadialGradient(
+                        0f, h * 0.55f, maxOf(1f, w * 0.95f),
+                        intArrayOf(Color.argb(230, 140, 20, 35), Color.TRANSPARENT),
+                        floatArrayOf(0f, 0.65f), Shader.TileMode.CLAMP,
+                    ),
+                    RadialGradient(
+                        w * 0.9f, h.toFloat(), maxOf(1f, w * 0.8f),
+                        intArrayOf(Color.argb(115, 255, 120, 90), Color.TRANSPARENT),
+                        floatArrayOf(0f, 0.65f), Shader.TileMode.CLAMP,
+                    ),
+                )
+            }
+            return glows
+        }
+
         override fun draw(canvas: Canvas) {
             val b = bounds
             if (b.width() <= 0 || b.height() <= 0) return
             try {
+                if (glassMode) {
+                    // Fundo vermelho desfocado da prévia liquid
+                    // glass: base escura, clara ou preta com os
+                    // brilhos radiais por cima. Os cartões de
+                    // vidro translúcido leem esse fundo.
+                    paint.shader = null
+                    paint.color = pal.bg
+                    canvas.drawRect(b, paint)
+                    for (glow in glowShaders(b.width(), b.height())) {
+                        paint.shader = glow
+                        canvas.drawRect(b, paint)
+                    }
+                    paint.shader = null
+                    return
+                }
                 if (oled || !focada) {
                     // Palco limpo é fundo plano e arejado, sem
                     // brilho. OLED é preto puro nas duas.
@@ -898,6 +1027,7 @@ class MainActivity : Activity() {
                     Shader.TileMode.CLAMP,
                 )
                 canvas.drawRect(b, paint)
+                paint.shader = null
             } catch (_: Throwable) {
                 try {
                     paint.shader = null
@@ -967,9 +1097,22 @@ class MainActivity : Activity() {
             }
             body.color = pal.card2
             canvas.drawCircle(c, c, r - dp(7), body)
+            if (glassMode) {
+                // Brilho de vidro no canto da rodinha, como na
+                // prévia, sem gradiente novo a cada desenho.
+                body.color = Color.argb(
+                    if (lightTheme) 90 else 64, 255, 255, 255,
+                )
+                canvas.drawCircle(
+                    c - (r - dp(7)) * 0.38f,
+                    c - (r - dp(7)) * 0.42f,
+                    (r - dp(7)) * 0.42f,
+                    body,
+                )
+            }
             ring.color = pal.line
             canvas.drawCircle(c, c, r - dp(7), ring)
-            mark.color = paper
+            mark.color = if (glassMode) red else paper
             val angle = Math.toRadians((135f + 270f * fraction.coerceIn(0f, 1f)).toDouble())
             val inner = r - dp(16)
             val outer = r - dp(9)
@@ -1636,11 +1779,20 @@ class MainActivity : Activity() {
         val items = navItems()
         for (name in items) {
             val active = tab == name || (name == "Conectar" && tab == "Pedal")
-            val fg = if (active) Color.WHITE else navInactive
+            val fg = when {
+                active && glassMode -> paper
+                active -> Color.WHITE
+                else -> navInactive
+            }
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = if (active) rounded(red, 999) else null
+                background = when {
+                    active && glassMode ->
+                        rounded(pal.card2, 999, pal.line)
+                    active -> rounded(red, 999)
+                    else -> null
+                }
                 setPadding(dp(10), dp(8), dp(10), dp(8))
                 minimumHeight = dp(48)
                 contentDescription = I18n.tr(name)
@@ -1706,7 +1858,7 @@ class MainActivity : Activity() {
             val trackH = dp(if (focadaSize) 30 else 23).toFloat()
             val left = (width - trackW) / 2f
             val top = (height - trackH) / 2f
-            fill.color = if (on) red else pal.line
+            fill.color = if (on) red else if (glassMode) pal.card2 else pal.line
             canvas.drawRoundRect(
                 RectF(left, top, left + trackW, top + trackH),
                 trackH / 2f,
@@ -2489,31 +2641,6 @@ class MainActivity : Activity() {
         Toast.makeText(this, I18n.tr("Alterações desfeitas."), Toast.LENGTH_SHORT).show()
     }
 
-    private fun dirtyRow(): View? {
-        if (!dirty() || source == Source.MEMORIA ||
-            source == Source.DESCONECTADO
-        ) {
-            return null
-        }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = rounded(blockBg, 16, Color.argb(115, 230, 57, 70))
-            setPadding(dp(14), dp(8), dp(8), dp(8))
-        }
-        row.addView(
-            text(
-                "Alterado, ainda não gravado no pedal.",
-                13f,
-                redPale,
-                bold = true,
-            ),
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        row.addView(smallButton("Desfazer") { undoEdits() })
-        return row
-    }
-
     private fun chainGrid(): View {
         val chain = GridLayout(this).apply {
             columnCount = 3
@@ -2532,32 +2659,6 @@ class MainActivity : Activity() {
             chain.addView(blockView(block), lp)
         }
         return chain
-    }
-
-    private fun quickGrid(columns: Int): View {
-        val grid = GridLayout(this).apply { columnCount = columns }
-        for (i in 0 until 8) {
-            val on = i == slotIndex
-            val slot = text(
-                "%02d".format(i + 1),
-                if (wide()) 19f else 15f,
-                if (on) Color.WHITE else paper,
-                bold = true,
-            ).apply {
-                gravity = Gravity.CENTER
-                background = rounded(if (on) red else pal.card, 18, if (on) null else pal.line)
-                setPadding(0, if (wide()) dp(18) else dp(11), 0, if (wide()) dp(18) else dp(11))
-                setOnClickListener { selectSlot(i) }
-            }
-            val lp = GridLayout.LayoutParams().apply {
-                width = 0
-                height = ViewGroup.LayoutParams.WRAP_CONTENT
-                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                setMargins(dp(4), dp(4), dp(4), dp(4))
-            }
-            grid.addView(slot, lp)
-        }
-        return grid
     }
 
     /**
@@ -2641,7 +2742,7 @@ class MainActivity : Activity() {
         }
         private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = boldTypeface
         }
 
         override fun onMeasure(w: Int, h: Int) {
@@ -2845,66 +2946,6 @@ class MainActivity : Activity() {
         }
         return card
     }
-
-    private fun pedalActions(vertical: Boolean): View {
-        val actions = LinearLayout(this).apply {
-            orientation = if (vertical) {
-                LinearLayout.VERTICAL
-            } else {
-                LinearLayout.HORIZONTAL
-            }
-        }
-        val save = Button(this).apply {
-            text = I18n.tr(if (writingPedal) "Gravando..." else "Salvar no pedal")
-            isEnabled = !writingPedal
-            isAllCaps = false
-            textSize = if (wide()) 17f else 15f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            background = rounded(red, 16)
-            setPadding(0, dp(14), 0, dp(14))
-            setOnClickListener { saveFlow() }
-        }
-        val importBtn = Button(this).apply {
-            text = I18n.tr("Importar")
-            isAllCaps = false
-            textSize = if (wide()) 17f else 15f
-            setTextColor(paper)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            background = rounded(altBg, 16, altStroke)
-            setPadding(0, dp(14), 0, dp(14))
-            setOnClickListener { pickImport() }
-        }
-        if (vertical) {
-            actions.addView(
-                save,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { setMargins(0, 0, 0, dp(10)) },
-            )
-            actions.addView(
-                importBtn,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-        } else {
-            actions.addView(
-                save,
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f)
-                    .apply { setMargins(0, 0, dp(5), 0) },
-            )
-            actions.addView(
-                importBtn,
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { setMargins(dp(5), 0, 0, 0) },
-            )
-        }
-        return actions
-    }
-
 
     private fun paramRow(
         label: String,
@@ -3557,12 +3598,6 @@ class MainActivity : Activity() {
         animateNextRender = true
         render()
     }
-
-    private fun chainHint(): View = text(
-        "Arraste um bloco para ajustar, afastando o dedo para o lado vira ajuste fino. Toque no número para digitar. Toque duplo num bloco liga e desliga a modificação.",
-        if (wide()) 14f else 12f,
-        muted,
-    ).apply { setPadding(dp(4), dp(8), dp(4), 0) }
 
     private fun sectionTitle(label: String): View =
         text(label, 13f, pal.faint, bold = true, spacing = 0.16f)
@@ -5137,7 +5172,7 @@ class MainActivity : Activity() {
             text = I18n.tr(label)
             isAllCaps = false
             textSize = 13f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = boldTypeface
             setTextColor(if (focada) muted else paper)
             background = rounded(pal.card, 999, pal.line)
             minimumHeight = dp(48)
@@ -5150,7 +5185,7 @@ class MainActivity : Activity() {
             text = I18n.tr(label)
             isAllCaps = false
             textSize = 15f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = boldTypeface
             setTextColor(if (primary) Color.WHITE else paper)
             background = rounded(
                 if (primary) red else pal.card,
@@ -5251,7 +5286,7 @@ class MainActivity : Activity() {
                 text = I18n.tr(label)
                 isAllCaps = false
                 textSize = 14f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                typeface = boldTypeface
                 val active = autoReconnect == value
                 setTextColor(if (active) Color.WHITE else paper)
                 background = rounded(
@@ -5374,40 +5409,46 @@ class MainActivity : Activity() {
      * tela e pedidos repetidos dos 36 presets viram uma linha
      * só de progresso.
      */
+    // Expressões do diagnóstico compiladas uma vez: antes cada
+    // linha recompilava todas, dezenas de vezes numa leitura.
+    private val diagSpace = Regex("\\s+")
+    private val diagShortUuid =
+        Regex("0000([0-9a-fA-F]{4})-0000-1000-8000-00805f9b34fb")
+    private val diagUuid = Regex(
+        "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-" +
+            "[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+    )
+    private val diagHexRun = Regex("\\b[0-9a-fA-F]{32,}\\b")
+    private val diagPresetReply =
+        Regex("Resposta de preset guardado (\\d+) de 36: .*")
+    private val diagReply = Regex(
+        "Resposta de (.+): (\\d+) bytes em (\\d+) notificações\\.",
+    )
+    private val diagFirmware = Regex("_(\\d+)$")
+    private val diagFileName = Regex("[^a-z0-9]+")
+
     private fun shortDiagnostic(msg: String): String? {
-        var line = msg.replace(Regex("\\s+"), " ").trim()
+        var line = msg.replace(diagSpace, " ").trim()
         if (line.isBlank()) return null
         // Pedido e envio são etapa interna, a resposta ou a
         // confirmação já conta a história.
         if (line.startsWith("Pedindo ") || line.startsWith("Enviando ")) {
             return null
         }
-        line = line.replace(
-            Regex(
-                "0000([0-9a-fA-F]{4})-0000-1000-8000-00805f9b34fb",
-            ),
-        ) { it.groupValues[1].lowercase() }
-        line = line.replace(
-            Regex(
-                "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-" +
-                    "[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
-            ),
-            "uuid",
-        )
+        line = line.replace(diagShortUuid) {
+            it.groupValues[1].lowercase()
+        }
+        line = line.replace(diagUuid, "uuid")
         // Sequência longa de bytes crus vira resumo.
-        line = line.replace(Regex("\\b[0-9a-fA-F]{32,}\\b")) {
+        line = line.replace(diagHexRun) {
             it.value.take(8) + "... (" + it.value.length / 2 + " bytes)"
         }
-        val presetReply = Regex(
-            "Resposta de preset guardado (\\d+) de 36: .*",
-        ).matchEntire(line)
+        val presetReply = diagPresetReply.matchEntire(line)
         if (presetReply != null) {
             return "Presets guardados lidos: " +
                 presetReply.groupValues[1] + " de 36."
         }
-        val reply = Regex(
-            "Resposta de (.+): (\\d+) bytes em (\\d+) notificações\\.",
-        ).matchEntire(line)
+        val reply = diagReply.matchEntire(line)
         if (reply != null) {
             val what = reply.groupValues[1]
                 .replaceFirstChar { it.uppercase() }
@@ -5495,7 +5536,7 @@ class MainActivity : Activity() {
 
     private fun firmwareLabel(): String {
         val name = identity.ifBlank { lastPedalName }
-        val found = Regex("_(\\d+)$").find(name.trim())
+        val found = diagFirmware.find(name.trim())
         return found?.groupValues?.get(1) ?: "não lido ainda"
     }
 
@@ -5549,7 +5590,7 @@ class MainActivity : Activity() {
                 if (grouped.isNotEmpty()) grouped.append("\n")
                 grouped.append(I18n.tr(g)).append("\n")
             }
-            val safe = line.replace(Regex("\\b[0-9a-fA-F]{32,}\\b")) {
+            val safe = line.replace(diagHexRun) {
                 it.value.take(8) + "... (" + it.value.length / 2 +
                     " bytes)"
             }
@@ -5896,7 +5937,7 @@ class MainActivity : Activity() {
                 text = I18n.tr(label)
                 isAllCaps = false
                 textSize = 14f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                typeface = boldTypeface
                 val active = interfaceMode == value
                 setTextColor(if (active) Color.WHITE else paper)
                 background = rounded(
@@ -5942,6 +5983,84 @@ class MainActivity : Activity() {
                 muted,
             ).apply { setPadding(0, 0, 0, dp(10)) },
         )
+        column.addView(
+            text("Estilo", 16f, redSoft, bold = true).apply {
+                setPadding(0, dp(6), 0, 0)
+            },
+        )
+        column.addView(
+            text(
+                if (glassMode) {
+                    "Liquid glass: vidro translúcido com borda " +
+                        "luminosa sobre fundo vermelho desfocado, " +
+                        "nas duas interfaces."
+                } else {
+                    "Normal: o visual aprovado de cada interface, " +
+                        "sem vidro. Liquid glass é a opção de " +
+                        "vidro translúcido sobre fundo vermelho " +
+                        "desfocado."
+                },
+                13f,
+                muted,
+            ).apply { setPadding(0, dp(6), 0, dp(8)) },
+        )
+        val glassRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        fun glassButton(label: String, value: Boolean): Button =
+            Button(this).apply {
+                text = I18n.tr(label)
+                isAllCaps = false
+                textSize = 14f
+                typeface = boldTypeface
+                val active = glassMode == value
+                setTextColor(if (active) Color.WHITE else paper)
+                background = rounded(
+                    if (active) red else pal.card,
+                    999,
+                    if (active) null else pal.line,
+                )
+                minimumHeight = dp(48)
+                setPadding(dp(8), dp(11), dp(8), dp(11))
+                setOnClickListener {
+                    if (glassMode != value) {
+                        CrashCapture.breadcrumb("troca de estilo")
+                        glassMode = value
+                        getSharedPreferences("tankfree", MODE_PRIVATE)
+                            .edit().putBoolean("liquid_glass", value)
+                            .apply()
+                        animateNextRender = true
+                        render()
+                    }
+                }
+            }
+        glassRow.addView(
+            glassButton("Normal", false),
+            LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+            ).apply { setMargins(0, 0, dp(5), 0) },
+        )
+        glassRow.addView(
+            glassButton("Liquid glass", true),
+            LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+            ).apply { setMargins(dp(5), 0, 0, 0) },
+        )
+        column.addView(
+            glassRow,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, 0, 0, dp(6)) },
+        )
+        column.addView(
+            text(
+                "A escolha fica guardada neste aparelho e troca na " +
+                    "hora, sem perder estado nem conexão.",
+                12.5f,
+                muted,
+            ).apply { setPadding(0, 0, 0, dp(10)) },
+        )
     }
 
     private fun appearanceSection(column: LinearLayout) {
@@ -5972,7 +6091,7 @@ class MainActivity : Activity() {
                 text = I18n.tr(label)
                 isAllCaps = false
                 textSize = 14f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                typeface = boldTypeface
                 val active = appearance == value
                 setTextColor(if (active) Color.WHITE else paper)
                 background = rounded(
@@ -6046,7 +6165,7 @@ class MainActivity : Activity() {
                 text = I18n.tr(label)
                 isAllCaps = false
                 textSize = 14f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                typeface = boldTypeface
                 val active = languageChoice == value
                 setTextColor(if (active) Color.WHITE else paper)
                 background = rounded(
@@ -6545,7 +6664,7 @@ class MainActivity : Activity() {
             type = "application/octet-stream"
             putExtra(
                 Intent.EXTRA_TITLE,
-                nome.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".atkg",
+                nome.lowercase().replace(diagFileName, "-") + ".atkg",
             )
         }
         try {
@@ -6578,7 +6697,7 @@ class MainActivity : Activity() {
             type = "application/octet-stream"
             putExtra(
                 Intent.EXTRA_TITLE,
-                nome.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".tkg",
+                nome.lowercase().replace(diagFileName, "-") + ".tkg",
             )
         }
         try {
@@ -6608,7 +6727,7 @@ class MainActivity : Activity() {
             type = "application/json"
             putExtra(
                 Intent.EXTRA_TITLE,
-                nome.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".tonka.json",
+                nome.lowercase().replace(diagFileName, "-") + ".tonka.json",
             )
         }
         try {

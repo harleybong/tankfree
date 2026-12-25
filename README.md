@@ -23,6 +23,11 @@ assinatura e os dados guardados continuam os mesmos, então a
 atualização instala por cima sem perder nada. O repositório
 continua harleybong/tankfree por enquanto.
 
+Em Ajustes, seção Estilo, dá para escolher Normal ou
+Liquid glass nas duas interfaces: vidro translúcido com borda
+luminosa sobre fundo vermelho desfocado, no claro, no escuro
+e no preto OLED, sem substituir o visual normal aprovado.
+
 São duas interfaces, escolha em Ajustes guardada neste
 aparelho, trocando na hora sem perder estado nem conexão. O
 padrão inicial é o Palco limpo, que abre claro: cinza quente
@@ -140,7 +145,7 @@ APK sem Gradle, padrão usado neste ambiente:
 
 ```sh
 ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-  ./scripts/build-apk-manual.sh 2.0.3 17
+  ./scripts/build-apk-manual.sh 2.5.0 18
 ```
 
 A chave de assinatura fica fora do repositório, em `.tools/` no
