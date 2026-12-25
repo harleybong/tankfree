@@ -62,5 +62,9 @@ fun main() {
             UpdateFlow.Pending.NONE,
         "sem pendente, sem botão",
     )
+    updateCheck(
+        UpdateFlow.PROVIDER_AUTHORITY == "app.tankfree.fileprovider",
+        "authority literal do provedor confere com manifesto",
+    )
     println("UpdateFlowTest: tudo verde")
 }

@@ -1,6 +1,6 @@
 ---
 app: Tonka
-versao: 2.5.3
+versao: 2.5.4
 padrao_inicial: palco-limpo-claro
 interfaces:
   palco-limpo:

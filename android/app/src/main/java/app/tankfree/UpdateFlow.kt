@@ -9,6 +9,8 @@ package app.tankfree
  */
 object UpdateFlow {
 
+    const val PROVIDER_AUTHORITY = "app.tankfree.fileprovider"
+
     enum class Pending { NONE, READY, STALE, BROKEN }
 
     fun assetNames(version: String): List<String> = listOf(

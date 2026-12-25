@@ -6905,7 +6905,7 @@ class MainActivity : Activity() {
 
     private fun showInstallDialog(version: String, file: File) {
         rememberDownloaded(version, file)
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(I18n.tr("Atualização baixada"))
             .setMessage(
                 I18n.tr(
@@ -6919,6 +6919,14 @@ class MainActivity : Activity() {
             }
             .setNegativeButton(I18n.tr("Depois"), null)
             .showSafely()
+        if (dialog == null) {
+            addDiagnostic("Diálogo de instalar não abriu")
+            safeToast(
+                "Atualização baixada. Toque em Instalar versão " +
+                    "$version baixada nos Ajustes."
+            )
+            if (tab != "Ajustes") goTab("Ajustes") else render()
+        }
     }
 
     private fun tryInstall(version: String, file: File) {
@@ -6956,7 +6964,7 @@ class MainActivity : Activity() {
     }
 
     private fun showInstallError(version: String, file: File, error: String) {
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(I18n.tr("O instalador não abriu"))
             .setMessage(
                 I18n.tr(
@@ -6969,5 +6977,9 @@ class MainActivity : Activity() {
             }
             .setNegativeButton(I18n.tr("Fechar"), null)
             .showSafely()
+        if (dialog == null) {
+            safeToast("O instalador não abriu. Motivo: $error")
+            if (tab != "Ajustes") goTab("Ajustes") else render()
+        }
     }
 }

@@ -5,14 +5,14 @@
 # .tools/kotlin-cache. O D8 do SDK 34 recusa class file acima
 # do Java 17, por isso javac e Kotlin miram 17 sempre.
 # Uso: ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-#      ./scripts/build-apk-manual.sh 2.5.3 21
+#      ./scripts/build-apk-manual.sh 2.5.4 22
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SDK="${ANDROID_HOME:?defina ANDROID_HOME}"
 JDK="${JAVA_HOME:?defina JAVA_HOME}"
 CACHE="${KOTLIN_CACHE:-.tools/kotlin-cache}"
-VERSAO="${1:-2.5.3}"
-CODIGO="${2:-21}"
+VERSAO="${1:-2.5.4}"
+CODIGO="${2:-22}"
 BT="$SDK/build-tools/34.0.0"
 KC=$(find "$CACHE" -name "kotlin-compiler-embeddable-2.0.20.jar" | head -1)
 KS=$(find "$CACHE" -name "kotlin-stdlib-2.0.20.jar" | head -1)
@@ -28,6 +28,14 @@ fi
 WORK=$(mktemp -d)
 mkdir -p "$WORK/classes" "$WORK/dex" "$WORK/res" "$WORK/gen/app/tankfree"
 sed 's|<manifest xmlns:android="http://schemas.android.com/apk/res/android">|<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.tankfree">|' android/app/src/main/AndroidManifest.xml > "$WORK/AndroidManifest.xml"
+# Build manual não processa placeholder do Gradle. Authority
+# literal no manifesto e esta trava impedem repetir o defeito
+# que fazia o instalador receber URI de provedor inexistente.
+if grep -qF '${' "$WORK/AndroidManifest.xml"; then
+  echo "Manifesto manual com placeholder não substituído." >&2
+  exit 1
+fi
+grep -q 'android:authorities="app.tankfree.fileprovider"' "$WORK/AndroidManifest.xml"
 "$BT/aapt2" compile --dir android/app/src/main/res -o "$WORK/res/res.zip"
 "$BT/aapt2" link -o "$WORK/base.apk" -I "$SDK/platforms/android-34/android.jar" --manifest "$WORK/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 34 --version-code "$CODIGO" --version-name "$VERSAO" --java "$WORK/gen" "$WORK/res/res.zip"
 cat > "$WORK/gen/app/tankfree/BuildConfig.java" <<EOF

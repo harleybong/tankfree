@@ -28,6 +28,13 @@
         android:name="android.hardware.bluetooth_le"
         android:required="false" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+    </queries>
+
     <application
         android:name=".TonkaApp"
         android:allowBackup="false"
@@ -54,7 +61,7 @@
 
         <provider
             android:name=".UpdateFileProvider"
-            android:authorities="${applicationId}.fileprovider"
+            android:authorities="app.tankfree.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
         </provider>

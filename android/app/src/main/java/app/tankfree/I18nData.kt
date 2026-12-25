@@ -716,6 +716,11 @@ internal object I18nData {
         "{0} desligado" to "{0} off",
         "BANCO {0}" to "BANK {0}",
         "Último preset lido, é memória e não o estado atual. Conecte para editar de verdade." to "Last preset read, it is memory and not the current state. Connect to really edit.",
+        "O provedor do APK baixado não foi encontrado." to "The downloaded APK provider was not found.",
+        "A assinatura do APK baixado não confere com a do Tonka instalado." to "The downloaded APK signature does not match the installed Tonka.",
+        "Não consegui conferir a assinatura do APK baixado: {0}" to "Could not verify the downloaded APK signature: {0}",
+        "Atualização baixada. Toque em Instalar versão {0} baixada nos Ajustes." to "Update downloaded. Tap Install downloaded version {0} in Settings.",
+        "O instalador não abriu. Motivo: {0}" to "The installer did not open. Reason: {0}",
     )
 
     val ES: Map<String, String> = mapOf(
@@ -1426,5 +1431,10 @@ internal object I18nData {
         "{0} desligado" to "{0} desactivado",
         "BANCO {0}" to "BANCO {0}",
         "Último preset lido, é memória e não o estado atual. Conecte para editar de verdade." to "Último preset leído, es memoria y no el estado actual. Conecta para editar de verdad.",
+        "O provedor do APK baixado não foi encontrado." to "No se encontró el proveedor del APK descargado.",
+        "A assinatura do APK baixado não confere com a do Tonka instalado." to "La firma del APK descargado no coincide con la de Tonka instalado.",
+        "Não consegui conferir a assinatura do APK baixado: {0}" to "No pude verificar la firma del APK descargado: {0}",
+        "Atualização baixada. Toque em Instalar versão {0} baixada nos Ajustes." to "Actualización descargada. Toca Instalar la versión {0} descargada en Ajustes.",
+        "O instalador não abriu. Motivo: {0}" to "El instalador no se abrió. Motivo: {0}",
     )
 }

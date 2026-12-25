@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import java.security.MessageDigest
 import java.io.File
 
 /**
@@ -73,12 +74,14 @@ object ApkInstaller {
         if (archiveCode <= BuildConfig.VERSION_CODE.toLong()) {
             return "O APK baixado não é mais novo que a versão instalada."
         }
+        val signatureError = signatureError(activity, file)
+        if (signatureError != null) return signatureError
         if (!canInstall(activity)) {
             return "Falta permitir instalar apps desta fonte."
         }
         return try {
             val uri = Uri.parse(
-                "content://${activity.packageName}.fileprovider/update/${file.name}"
+                "content://${UpdateFlow.PROVIDER_AUTHORITY}/update/${file.name}"
             )
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
@@ -88,11 +91,18 @@ object ApkInstaller {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            val targets = activity.packageManager
-                .queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-            if (targets.isEmpty()) {
-                return "Nenhum instalador do Android foi encontrado."
+            val provider = activity.packageManager.resolveContentProvider(
+                UpdateFlow.PROVIDER_AUTHORITY, 0
+            )
+            if (provider == null || provider.packageName != activity.packageName) {
+                return "O provedor do APK baixado não foi encontrado."
             }
+            // Visibilidade de pacotes pode esconder o instalador
+            // da consulta mesmo ele existindo. Como Sonin e Riva,
+            // a consulta serve só para concessão explícita e
+            // nunca bloqueia abrir o instalador.
+            val targets = activity.packageManager
+                .queryIntentActivities(intent, 0)
             for (target in targets) {
                 try {
                     activity.grantUriPermission(
@@ -107,6 +117,42 @@ object ApkInstaller {
             null
         } catch (e: Exception) {
             e.message ?: "O instalador do Android não abriu."
+        }
+    }
+
+    private fun signatureError(activity: Activity, file: File): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        return try {
+            val flags = PackageManager.GET_SIGNING_CERTIFICATES
+            val archive = activity.packageManager
+                .getPackageArchiveInfo(file.path, flags)
+                ?: return "O arquivo baixado não é um APK válido."
+            val installed = activity.packageManager
+                .getPackageInfo(activity.packageName, flags)
+            fun digests(info: android.content.pm.PackageInfo): Set<String> {
+                val signing = info.signingInfo ?: return emptySet()
+                val certs = if (signing.hasMultipleSigners()) {
+                    signing.apkContentsSigners
+                } else {
+                    signing.signingCertificateHistory
+                }
+                return certs.orEmpty().map { cert ->
+                    MessageDigest.getInstance("SHA-256")
+                        .digest(cert.toByteArray())
+                        .joinToString("") { "%02x".format(it) }
+                }.toSet()
+            }
+            val archiveDigests = digests(archive)
+            val installedDigests = digests(installed)
+            if (archiveDigests.isEmpty() || installedDigests.isEmpty() ||
+                archiveDigests.intersect(installedDigests).isEmpty()
+            ) {
+                "A assinatura do APK baixado não confere com a do Tonka instalado."
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            "Não consegui conferir a assinatura do APK baixado: ${e.message}"
         }
     }
 }
