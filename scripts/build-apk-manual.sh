@@ -5,14 +5,14 @@
 # .tools/kotlin-cache. O D8 do SDK 34 recusa class file acima
 # do Java 17, por isso javac e Kotlin miram 17 sempre.
 # Uso: ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-#      ./scripts/build-apk-manual.sh 2.5.0 18
+#      ./scripts/build-apk-manual.sh 2.5.1 19
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SDK="${ANDROID_HOME:?defina ANDROID_HOME}"
 JDK="${JAVA_HOME:?defina JAVA_HOME}"
 CACHE="${KOTLIN_CACHE:-.tools/kotlin-cache}"
-VERSAO="${1:-2.5.0}"
-CODIGO="${2:-18}"
+VERSAO="${1:-2.5.1}"
+CODIGO="${2:-19}"
 BT="$SDK/build-tools/34.0.0"
 KC=$(find "$CACHE" -name "kotlin-compiler-embeddable-2.0.20.jar" | head -1)
 KS=$(find "$CACHE" -name "kotlin-stdlib-2.0.20.jar" | head -1)
@@ -43,32 +43,18 @@ EOF
 "$JDK/bin/javac" -encoding UTF-8 --release 17 -cp "$SDK/platforms/android-34/android.jar" -d "$WORK/classes" "$WORK"/gen/app/tankfree/*.java
 "$JDK/bin/java" -cp "$KC:$KS:$TR:$AN:$CO" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -jvm-target 17 -classpath "$SDK/platforms/android-34/android.jar:$KS:$WORK/classes" -d "$WORK/classes" android/app/src/main/java/app/tankfree/*.kt
 (cd "$WORK/classes" && zip -qr "$WORK/classes.jar" .)
-# R8 no lugar do D8: encolhe a biblioteca padrão do Kotlin com
-# as guardas de proguard-rules.pro, que preservam as classes do
-# app e os métodos nativos da ponte JNI pelo nome.
-"$JDK/bin/java" -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 --release --lib "$SDK/platforms/android-34/android.jar" --min-api 26 --pg-conf android/app/proguard-rules.pro --output "$WORK/dex" "$WORK/classes.jar" "$KS"
+# D8 sem encolher nem renomear, como na 2.0.3 que abria. A 2.5.0
+# trocou isto por R8 e somou Baseline Profile, e o app não
+# iniciou no aparelho real, mesmo com manifesto igual e
+# TonkaApp, MainActivity e RustCore presentes no dex. Sem
+# prova de abertura no aparelho, R8 e perfil ficam fora.
+"$JDK/bin/java" -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --lib "$SDK/platforms/android-34/android.jar" --min-api 26 --output "$WORK/dex" "$WORK/classes.jar" "$KS"
 cp "$WORK/base.apk" "$WORK/unsigned.apk"
 (cd "$WORK/dex" && zip -q "$WORK/unsigned.apk" classes.dex)
 mkdir -p "$WORK/lib/arm64-v8a"
 cp android/app/src/main/jniLibs/arm64-v8a/libtankfree.so "$WORK/lib/arm64-v8a/"
 (cd "$WORK" && zip -q unsigned.apk lib/arm64-v8a/libtankfree.so)
-# Baseline Profile dos caminhos de abertura: o profgen compila
-# as regras de baseline-prof.txt contra o APK já montado e o
-# perfil binário entra em assets/dexopt, onde o Android compila
-# na instalação. Sem profgen no SDK, o APK sai sem perfil e o
-# aviso fica no log, nunca em silêncio.
-PROFGEN="$SDK/cmdline-tools/latest/bin/profgen"
-if [ -x "$PROFGEN" ] && [ -f android/app/src/main/baseline-prof.txt ]; then
-  mkdir -p "$WORK/assets/dexopt"
-  "$PROFGEN" bin --apk "$WORK/unsigned.apk" \
-    --output "$WORK/assets/dexopt/baseline.prof" \
-    --output-meta "$WORK/assets/dexopt/baseline.profm" \
-    android/app/src/main/baseline-prof.txt
-  (cd "$WORK" && zip -q unsigned.apk assets/dexopt/baseline.prof assets/dexopt/baseline.profm)
-  echo "Baseline Profile incluído: $(stat -c%s "$WORK/assets/dexopt/baseline.prof") bytes"
-else
-  echo "Aviso: profgen ou baseline-prof.txt ausente, APK sem Baseline Profile." >&2
-fi
+# Sem Baseline Profile nesta versão, pelo mesmo motivo acima.
 "$BT/zipalign" -f -p 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 mkdir -p entrega .tools
 # Assinatura definitiva própria em .tools, fora do Git. O arquivo
