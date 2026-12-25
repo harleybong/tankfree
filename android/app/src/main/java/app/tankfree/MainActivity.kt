@@ -121,23 +121,9 @@ class MainActivity : Activity() {
     private fun c(hex: String): Int = Color.parseColor(hex)
 
     // Cores exatas das prévias aprovadas C e F, nos três temas,
-    // e do liquid glass aprovado em 25/12/2026. A paleta fica
-    // guardada e só recalcula quando interface, aparência ou
-    // estilo mudam: antes cada acesso remontava a paleta inteira
-    // com parse de cor, dezenas de vezes por redesenho.
-    private var cachedPalette: Palette? = null
-    private var cachedPaletteKey = ""
+    // e do liquid glass aprovado em 25/12/2026.
     private val pal: Palette
-        get() {
-            val key = interfaceMode + "|" + appearance + "|" + glassMode
-            cachedPalette?.let { if (key == cachedPaletteKey) return it }
-            val built = buildPalette()
-            cachedPalette = built
-            cachedPaletteKey = key
-            return built
-        }
-
-    private fun buildPalette(): Palette = when {
+        get() = when {
             glassMode && oled -> Palette(
                 c("#000000"), c("#000000"),
                 Color.argb(13, 255, 255, 255),
@@ -328,6 +314,49 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        try {
+            onCreateInternal(savedInstanceState)
+        } catch (e: Throwable) {
+            // Abertura nunca fecha sem dizer o motivo: a falha
+            // fica gravada e a tela de segurança aparece, em vez
+            // de tocar no ícone e o app sumir na hora.
+            try {
+                CrashCapture.install(this)
+                val report = DiagnosticGuard.formatRenderFailure(
+                    versionName = BuildConfig.VERSION_NAME,
+                    versionCode = BuildConfig.VERSION_CODE,
+                    atMillis = System.currentTimeMillis(),
+                    stage = "abertura da tela",
+                    tab = tab,
+                    language = languageChoice,
+                    interfaceMode = interfaceMode,
+                    error = e,
+                )
+                CrashCapture.saveRenderFailure(report, "abertura da tela")
+            } catch (_: Throwable) {
+            }
+            try {
+                val column = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setPadding(dp(28), dp(48), dp(28), dp(28))
+                }
+                column.addView(
+                    TextView(this).apply {
+                        text = "Algo falhou ao abrir o Tonka. O " +
+                            "motivo ficou guardado no " +
+                            "diagnóstico. Feche e abra de novo."
+                        textSize = 16f
+                        gravity = Gravity.CENTER
+                    },
+                )
+                setContentView(column)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun onCreateInternal(savedInstanceState: Bundle?) {
         CrashCapture.install(this)
         CrashCapture.breadcrumb("abertura da tela")
         val prefs = getSharedPreferences("tankfree", MODE_PRIVATE)
@@ -901,10 +930,6 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private val boldTypeface: Typeface by lazy {
-        Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    }
-
     private fun text(
         s: String,
         size: Float,
@@ -915,7 +940,7 @@ class MainActivity : Activity() {
         text = I18n.tr(s)
         textSize = size
         setTextColor(color)
-        if (bold) typeface = boldTypeface
+        if (bold) typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         if (spacing != 0f) letterSpacing = spacing
         includeFontPadding = false
     }
@@ -930,16 +955,9 @@ class MainActivity : Activity() {
 
     private inner class StageBackground : Drawable() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        // Brilhos do fundo guardados por tamanho e modo: criar
-        // gradiente a cada desenho era alocação no caminho quente.
-        private var glowKey = ""
-        private var glows: List<RadialGradient> = emptyList()
 
-        private fun glowShaders(w: Int, h: Int): List<RadialGradient> {
-            val key = "$w|$h|$glassMode|$appearance|$focada"
-            if (key == glowKey) return glows
-            glowKey = key
-            glows = if (!glassMode) {
+        private fun glowShaders(w: Int, h: Int): List<RadialGradient> =
+            if (!glassMode) {
                 emptyList()
             } else if (oled) {
                 listOf(
@@ -986,8 +1004,6 @@ class MainActivity : Activity() {
                     ),
                 )
             }
-            return glows
-        }
 
         override fun draw(canvas: Canvas) {
             val b = bounds
@@ -2742,7 +2758,7 @@ class MainActivity : Activity() {
         }
         private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
-            typeface = boldTypeface
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
 
         override fun onMeasure(w: Int, h: Int) {
@@ -5172,7 +5188,7 @@ class MainActivity : Activity() {
             text = I18n.tr(label)
             isAllCaps = false
             textSize = 13f
-            typeface = boldTypeface
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setTextColor(if (focada) muted else paper)
             background = rounded(pal.card, 999, pal.line)
             minimumHeight = dp(48)
@@ -5185,7 +5201,7 @@ class MainActivity : Activity() {
             text = I18n.tr(label)
             isAllCaps = false
             textSize = 15f
-            typeface = boldTypeface
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setTextColor(if (primary) Color.WHITE else paper)
             background = rounded(
                 if (primary) red else pal.card,
@@ -5286,7 +5302,7 @@ class MainActivity : Activity() {
                 text = I18n.tr(label)
                 isAllCaps = false
                 textSize = 14f
-                typeface = boldTypeface
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 val active = autoReconnect == value
                 setTextColor(if (active) Color.WHITE else paper)
                 background = rounded(
@@ -5409,46 +5425,28 @@ class MainActivity : Activity() {
      * tela e pedidos repetidos dos 36 presets viram uma linha
      * só de progresso.
      */
-    // Expressões do diagnóstico compiladas uma vez: antes cada
-    // linha recompilava todas, dezenas de vezes numa leitura.
-    private val diagSpace = Regex("\\s+")
-    private val diagShortUuid =
-        Regex("0000([0-9a-fA-F]{4})-0000-1000-8000-00805f9b34fb")
-    private val diagUuid = Regex(
-        "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-" +
-            "[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
-    )
-    private val diagHexRun = Regex("\\b[0-9a-fA-F]{32,}\\b")
-    private val diagPresetReply =
-        Regex("Resposta de preset guardado (\\d+) de 36: .*")
-    private val diagReply = Regex(
-        "Resposta de (.+): (\\d+) bytes em (\\d+) notificações\\.",
-    )
-    private val diagFirmware = Regex("_(\\d+)$")
-    private val diagFileName = Regex("[^a-z0-9]+")
-
     private fun shortDiagnostic(msg: String): String? {
-        var line = msg.replace(diagSpace, " ").trim()
+        var line = msg.replace(Regex("\\s+"), " ").trim()
         if (line.isBlank()) return null
         // Pedido e envio são etapa interna, a resposta ou a
         // confirmação já conta a história.
         if (line.startsWith("Pedindo ") || line.startsWith("Enviando ")) {
             return null
         }
-        line = line.replace(diagShortUuid) {
+        line = line.replace(Regex("0000([0-9a-fA-F]{4})-0000-1000-8000-00805f9b34fb")) {
             it.groupValues[1].lowercase()
         }
-        line = line.replace(diagUuid, "uuid")
+        line = line.replace(Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"), "uuid")
         // Sequência longa de bytes crus vira resumo.
-        line = line.replace(diagHexRun) {
+        line = line.replace(Regex("\\b[0-9a-fA-F]{32,}\\b")) {
             it.value.take(8) + "... (" + it.value.length / 2 + " bytes)"
         }
-        val presetReply = diagPresetReply.matchEntire(line)
+        val presetReply = Regex("Resposta de preset guardado (\\d+) de 36: .*").matchEntire(line)
         if (presetReply != null) {
             return "Presets guardados lidos: " +
                 presetReply.groupValues[1] + " de 36."
         }
-        val reply = diagReply.matchEntire(line)
+        val reply = Regex("Resposta de (.+): (\\d+) bytes em (\\d+) notificações\\.").matchEntire(line)
         if (reply != null) {
             val what = reply.groupValues[1]
                 .replaceFirstChar { it.uppercase() }
@@ -5536,7 +5534,7 @@ class MainActivity : Activity() {
 
     private fun firmwareLabel(): String {
         val name = identity.ifBlank { lastPedalName }
-        val found = diagFirmware.find(name.trim())
+        val found = Regex("_(\\d+)$").find(name.trim())
         return found?.groupValues?.get(1) ?: "não lido ainda"
     }
 
@@ -5590,7 +5588,7 @@ class MainActivity : Activity() {
                 if (grouped.isNotEmpty()) grouped.append("\n")
                 grouped.append(I18n.tr(g)).append("\n")
             }
-            val safe = line.replace(diagHexRun) {
+            val safe = line.replace(Regex("\\b[0-9a-fA-F]{32,}\\b")) {
                 it.value.take(8) + "... (" + it.value.length / 2 +
                     " bytes)"
             }
@@ -5937,7 +5935,7 @@ class MainActivity : Activity() {
                 text = I18n.tr(label)
                 isAllCaps = false
                 textSize = 14f
-                typeface = boldTypeface
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 val active = interfaceMode == value
                 setTextColor(if (active) Color.WHITE else paper)
                 background = rounded(
@@ -6012,7 +6010,7 @@ class MainActivity : Activity() {
                 text = I18n.tr(label)
                 isAllCaps = false
                 textSize = 14f
-                typeface = boldTypeface
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 val active = glassMode == value
                 setTextColor(if (active) Color.WHITE else paper)
                 background = rounded(
@@ -6091,7 +6089,7 @@ class MainActivity : Activity() {
                 text = I18n.tr(label)
                 isAllCaps = false
                 textSize = 14f
-                typeface = boldTypeface
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 val active = appearance == value
                 setTextColor(if (active) Color.WHITE else paper)
                 background = rounded(
@@ -6165,7 +6163,7 @@ class MainActivity : Activity() {
                 text = I18n.tr(label)
                 isAllCaps = false
                 textSize = 14f
-                typeface = boldTypeface
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 val active = languageChoice == value
                 setTextColor(if (active) Color.WHITE else paper)
                 background = rounded(
@@ -6664,7 +6662,7 @@ class MainActivity : Activity() {
             type = "application/octet-stream"
             putExtra(
                 Intent.EXTRA_TITLE,
-                nome.lowercase().replace(diagFileName, "-") + ".atkg",
+                nome.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".atkg",
             )
         }
         try {
@@ -6697,7 +6695,7 @@ class MainActivity : Activity() {
             type = "application/octet-stream"
             putExtra(
                 Intent.EXTRA_TITLE,
-                nome.lowercase().replace(diagFileName, "-") + ".tkg",
+                nome.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".tkg",
             )
         }
         try {
@@ -6727,7 +6725,7 @@ class MainActivity : Activity() {
             type = "application/json"
             putExtra(
                 Intent.EXTRA_TITLE,
-                nome.lowercase().replace(diagFileName, "-") + ".tonka.json",
+                nome.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".tonka.json",
             )
         }
         try {

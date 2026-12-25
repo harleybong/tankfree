@@ -5,14 +5,14 @@
 # .tools/kotlin-cache. O D8 do SDK 34 recusa class file acima
 # do Java 17, por isso javac e Kotlin miram 17 sempre.
 # Uso: ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-#      ./scripts/build-apk-manual.sh 2.5.1 19
+#      ./scripts/build-apk-manual.sh 2.5.2 20
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SDK="${ANDROID_HOME:?defina ANDROID_HOME}"
 JDK="${JAVA_HOME:?defina JAVA_HOME}"
 CACHE="${KOTLIN_CACHE:-.tools/kotlin-cache}"
-VERSAO="${1:-2.5.1}"
-CODIGO="${2:-19}"
+VERSAO="${1:-2.5.2}"
+CODIGO="${2:-20}"
 BT="$SDK/build-tools/34.0.0"
 KC=$(find "$CACHE" -name "kotlin-compiler-embeddable-2.0.20.jar" | head -1)
 KS=$(find "$CACHE" -name "kotlin-stdlib-2.0.20.jar" | head -1)
@@ -43,12 +43,12 @@ EOF
 "$JDK/bin/javac" -encoding UTF-8 --release 17 -cp "$SDK/platforms/android-34/android.jar" -d "$WORK/classes" "$WORK"/gen/app/tankfree/*.java
 "$JDK/bin/java" -cp "$KC:$KS:$TR:$AN:$CO" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -jvm-target 17 -classpath "$SDK/platforms/android-34/android.jar:$KS:$WORK/classes" -d "$WORK/classes" android/app/src/main/java/app/tankfree/*.kt
 (cd "$WORK/classes" && zip -qr "$WORK/classes.jar" .)
-# D8 sem encolher nem renomear, como na 2.0.3 que abria. A 2.5.0
-# trocou isto por R8 e somou Baseline Profile, e o app não
-# iniciou no aparelho real, mesmo com manifesto igual e
-# TonkaApp, MainActivity e RustCore presentes no dex. Sem
-# prova de abertura no aparelho, R8 e perfil ficam fora.
-"$JDK/bin/java" -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --lib "$SDK/platforms/android-34/android.jar" --min-api 26 --output "$WORK/dex" "$WORK/classes.jar" "$KS"
+# D8 exatamente como na 2.0.3 que abria, sem --release, sem
+# encolher nem renomear. A 2.5.0 trocou isto por R8 e somou
+# Baseline Profile e não iniciou no aparelho real. A 2.5.1
+# recuou R8 e perfil mas manteve D8 --release e também não
+# iniciou. Sem prova de abertura no aparelho, nada disso volta.
+"$JDK/bin/java" -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --lib "$SDK/platforms/android-34/android.jar" --min-api 26 --output "$WORK/dex" "$WORK/classes.jar" "$KS"
 cp "$WORK/base.apk" "$WORK/unsigned.apk"
 (cd "$WORK/dex" && zip -q "$WORK/unsigned.apk" classes.dex)
 mkdir -p "$WORK/lib/arm64-v8a"

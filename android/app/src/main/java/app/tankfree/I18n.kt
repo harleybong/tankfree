@@ -66,61 +66,27 @@ object I18n {
         val target: String,
         val indices: List<Int>,
         val prefix: String,
-        val order: Int,
     )
 
-    // Padrões indexados pelo primeiro caractere do começo
-    // literal, com os sem começo literal misturados na ordem
-    // original: traduzir um texto novo testa só o grupo dele,
-    // não os mais de 200 padrões um a um.
-    private class PatternIndex(map: Map<String, String>) {
-        private val byFirst: Map<Char, List<Pattern>>
-        private val noPrefix: List<Pattern>
-
-        init {
-            val all = buildPatterns(map)
-            noPrefix = all.filter { it.prefix.isEmpty() }
-            byFirst = all.filter { it.prefix.isNotEmpty() }
-                .groupBy { it.prefix[0] }
-                .mapValues { (_, group) ->
-                    (group + noPrefix).sortedBy { it.order }
-                }
-        }
-
-        fun candidates(source: String): List<Pattern> =
-            if (source.isEmpty()) {
-                noPrefix
-            } else {
-                byFirst[source[0]] ?: noPrefix
-            }
-    }
-
-    private val patternsEn: PatternIndex by lazy {
-        PatternIndex(I18nData.EN)
-    }
-    private val patternsEs: PatternIndex by lazy {
-        PatternIndex(I18nData.ES)
-    }
-
-    private val placeholderRegex = Regex("\\{(\\d+)}")
+    private val patternsEn: List<Pattern> by lazy { buildPatterns(I18nData.EN) }
+    private val patternsEs: List<Pattern> by lazy { buildPatterns(I18nData.ES) }
 
     private fun buildPatterns(map: Map<String, String>): List<Pattern> =
         map.entries
             .filter { it.key.contains("{0}") }
             .sortedByDescending { entry ->
-                entry.key.replace(placeholderRegex, "").length
+                entry.key.replace(Regex("\\{\\d+}"), "").length
             }
-            .mapIndexed { order, entry ->
-                val marks = placeholderRegex.findAll(entry.key)
+            .map { entry ->
+                val marks = Regex("\\{(\\d+)}").findAll(entry.key)
                     .map { it.groupValues[1].toInt() }.toList()
-                val parts = entry.key.split(placeholderRegex)
+                val parts = entry.key.split(Regex("\\{\\d+}"))
                 val body = parts.joinToString("(.*?)") { Regex.escape(it) }
                 Pattern(
                     Regex("^" + body + "$", RegexOption.DOT_MATCHES_ALL),
                     entry.value,
                     marks,
                     parts.firstOrNull() ?: "",
-                    order,
                 )
             }
 
@@ -149,8 +115,8 @@ object I18n {
         val patternCandidate = source.length <= 1200 &&
             source.count { it == '\n' } <= 4
         if (result == null && patternCandidate) {
-            val index = if (lang == Lang.EN) patternsEn else patternsEs
-            for (pattern in index.candidates(source)) {
+            val patterns = if (lang == Lang.EN) patternsEn else patternsEs
+            for (pattern in patterns) {
                 // Só tenta padrão cujo começo literal casa: sem
                 // isso cada texto varria todos os padrões.
                 if (pattern.prefix.isNotEmpty() &&

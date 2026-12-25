@@ -6,7 +6,11 @@ import android.app.Application
 class TonkaApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        CrashCapture.install(this)
-        CrashCapture.breadcrumb("abertura do processo")
+        try {
+            CrashCapture.install(this)
+            CrashCapture.breadcrumb("abertura do processo")
+        } catch (_: Throwable) {
+            // Diagnóstico nunca impede o app de abrir.
+        }
     }
 }
