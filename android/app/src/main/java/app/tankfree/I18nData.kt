@@ -9,12 +9,6 @@ package app.tankfree
 internal object I18nData {
 
     val EN: Map<String, String> = mapOf(
-        "Estilo" to "Style",
-        "Normal" to "Normal",
-        "Liquid glass" to "Liquid glass",
-        "Liquid glass: vidro translúcido com borda luminosa sobre fundo vermelho desfocado, nas duas interfaces." to "Liquid glass: translucent glass with a glowing edge over a blurred red background, in both interfaces.",
-        "Normal: o visual aprovado de cada interface, sem vidro. Liquid glass é a opção de vidro translúcido sobre fundo vermelho desfocado." to "Normal: the approved look of each interface, with no glass. Liquid glass is the translucent glass option over a blurred red background.",
-        "troca de estilo" to "style change",
         "Bypass" to "Bypass",
         "Ligado, som limpo sem efeitos" to "On, clean sound with no effects",
         "Desligado, preset soando" to "Off, preset playing",
@@ -725,12 +719,6 @@ internal object I18nData {
     )
 
     val ES: Map<String, String> = mapOf(
-        "Estilo" to "Estilo",
-        "Normal" to "Normal",
-        "Liquid glass" to "Liquid glass",
-        "Liquid glass: vidro translúcido com borda luminosa sobre fundo vermelho desfocado, nas duas interfaces." to "Liquid glass: vidrio translúcido con borde luminoso sobre fondo rojo desenfocado, en las dos interfaces.",
-        "Normal: o visual aprovado de cada interface, sem vidro. Liquid glass é a opção de vidro translúcido sobre fundo vermelho desfocado." to "Normal: el aspecto aprobado de cada interfaz, sin vidrio. Liquid glass es la opción de vidrio translúcido sobre fondo rojo desenfocado.",
-        "troca de estilo" to "cambio de estilo",
         "Bypass" to "Bypass",
         "Ligado, som limpo sem efeitos" to "Encendido, sonido limpio sin efectos",
         "Desligado, preset soando" to "Apagado, preset sonando",

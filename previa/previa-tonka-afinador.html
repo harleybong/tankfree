@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tonka - Prévia do afinador</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #e8e6e1;
+    color: #1c1a17;
+    padding: 20px 14px 48px;
+  }
+  button { font: inherit; cursor: pointer; min-height: 48px; min-width: 48px; }
+  button:focus-visible { outline: 3px solid #b3541e; outline-offset: 2px; }
+
+  .preview-head { max-width: 980px; margin: 0 auto 14px; }
+  .preview-head h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.02em; }
+  .preview-head p { margin: 0; font-size: 14px; color: #5c564c; line-height: 1.45; max-width: 72ch; }
+
+  .controls {
+    max-width: 980px; margin: 0 auto 22px; background: #f7f5f0;
+    border: 1px solid #d8d2c6; border-radius: 18px; padding: 14px;
+    display: flex; flex-wrap: wrap; gap: 14px 22px;
+  }
+  .ctl-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .ctl-group > span { font-size: 11px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: #7a7263; }
+  .seg { display: flex; flex-wrap: wrap; gap: 6px; }
+  .seg button {
+    border: 1px solid #cfc8b8; background: #fffdf8; color: #33302a;
+    border-radius: 999px; padding: 10px 16px; font-size: 14px; font-weight: 600;
+    transition: background .18s ease, color .18s ease, border-color .18s ease;
+  }
+  .seg button[aria-pressed="true"] { background: #1c1a17; color: #f7f2e7; border-color: #1c1a17; }
+  .simulate-ctl {
+    border: 0; border-radius: 999px; padding: 10px 20px; font-weight: 700; font-size: 14px;
+    background: #b3541e; color: #fff7ec; align-self: flex-end;
+  }
+  .simulate-ctl:active { transform: scale(.98); }
+
+  .stage { display: flex; justify-content: center; }
+
+  /* Aparelho */
+  .device {
+    --bg: #f4f1ea; --surface: #fffdf8; --surface-2: #ece7db; --line: #ddd5c4;
+    --text: #1e1b16; --muted: #6f675a; --accent: #b3541e; --accent-soft: #f3e2d3;
+    --good: #1e7d46; --good-soft: #dcf0e2; --warn: #9a6206; --warn-soft: #f7ead0;
+    --bar: #fffdf8; --shadow: 0 24px 60px rgba(60,45,20,.22);
+    width: min(400px, 94vw); height: 860px; max-height: none;
+    background: var(--bg); color: var(--text);
+    border-radius: 40px; border: 10px solid #26231f;
+    box-shadow: var(--shadow);
+    display: flex; flex-direction: column; overflow: hidden; position: relative;
+    transition: width .35s ease, height .35s ease, background .25s ease, color .25s ease;
+  }
+  .device[data-theme="dark"] {
+    --bg: #171512; --surface: #221f1b; --surface-2: #2c2822; --line: #3a352c;
+    --text: #f2ede2; --muted: #a79d8c; --accent: #e08a4c; --accent-soft: #3d2c1e;
+    --good: #4cc983; --good-soft: #173626; --warn: #e5b95c; --warn-soft: #3a2f16;
+    --bar: #201d19; --shadow: 0 24px 60px rgba(0,0,0,.5);
+  }
+  .device[data-theme="oled"] {
+    --bg: #000000; --surface: #0a0a0a; --surface-2: #141414; --line: #2a2a2a;
+    --text: #f5f2ea; --muted: #b3ab9c; --accent: #eda15f; --accent-soft: #241708;
+    --good: #4cc983; --good-soft: #0c2416; --warn: #e5b95c; --warn-soft: #241c08;
+    --bar: #050505; --shadow: 0 24px 60px rgba(0,0,0,.7);
+  }
+  .device[data-device="tablet"] { width: min(860px, 96vw); height: 1020px; border-radius: 34px; }
+
+  .statusbar {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 12px 22px 4px; font-size: 13px; font-weight: 600; color: var(--muted);
+  }
+  .appbar {
+    display: flex; align-items: center; gap: 10px; padding: 8px 18px 10px;
+  }
+  .appbar .logo {
+    width: 48px; height: 48px; border-radius: 14px; flex: 0 0 auto;
+    background: var(--accent); color: #fff7ec; display: grid; place-items: center;
+    font-weight: 800; font-size: 20px;
+  }
+  .appbar h2 { margin: 0; font-size: 21px; letter-spacing: -0.02em; line-height: 1.1; }
+  .appbar small { color: var(--muted); font-size: 13px; }
+  .appbar .spacer { flex: 1; }
+  .icon-btn {
+    width: 48px; height: 48px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--surface); color: var(--text); display: grid; place-items: center; font-size: 19px;
+  }
+
+  .main { flex: 1; overflow: hidden; padding: 10px 18px 16px; display: flex; flex-direction: column; gap: 14px; }
+  .preset { background: var(--surface); border: 1px solid var(--line); border-radius: 22px; padding: 18px; }
+  .preset small { color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+  .preset h3 { margin: 4px 0 2px; font-size: 30px; letter-spacing: -0.03em; line-height: 1.05; overflow-wrap: anywhere; }
+  .preset p { margin: 0; color: var(--muted); font-size: 14px; }
+  .chain { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .block {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+    padding: 14px 12px; min-height: 96px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .block b { font-size: 15px; overflow-wrap: anywhere; }
+  .block span { color: var(--muted); font-size: 13px; }
+  .block .dot { width: 10px; height: 10px; border-radius: 999px; background: var(--good); margin-top: auto; }
+  .block.off .dot { background: var(--line); }
+  .device[data-device="tablet"] .main { padding: 14px 30px 22px; gap: 18px; }
+  .device[data-device="tablet"] .preset h3 { font-size: 40px; }
+  .device[data-device="tablet"] .block { min-height: 130px; padding: 20px; }
+  .device[data-device="tablet"] .block b { font-size: 18px; }
+  .hint { color: var(--muted); font-size: 13px; text-align: center; margin: auto 8px 0; line-height: 1.45; }
+  .device:has(.tuner.open) .chain, .device:has(.tuner.open) .hint { display: none; }
+
+  /* Barra do afinador */
+  .tuner {
+    flex: 0 0 auto; background: var(--bar); border-top: 1px solid var(--line);
+    border-radius: 26px 26px 0 0; box-shadow: 0 -12px 34px rgba(0,0,0,.14);
+    padding: 10px 16px 18px;
+  }
+  .device[data-device="tablet"] .tuner { padding: 12px 30px 24px; }
+  .grab { width: 44px; height: 5px; border-radius: 999px; background: var(--line); margin: 2px auto 8px; }
+
+  .collapsed {
+    width: 100%; border: 0; background: transparent; color: var(--text);
+    display: flex; align-items: center; gap: 12px; text-align: left;
+    padding: 6px 4px; min-height: 60px; border-radius: 16px;
+  }
+  .collapsed .mic-badge {
+    width: 48px; height: 48px; flex: 0 0 auto; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent); display: grid; place-items: center;
+  }
+  .collapsed .who { flex: 1; min-width: 0; }
+  .collapsed .who b { display: block; font-size: 17px; line-height: 1.2; }
+  .collapsed .who span { display: block; color: var(--muted); font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
+  .collapsed .note-chip {
+    flex: 0 0 auto; min-width: 56px; text-align: center; padding: 8px 12px;
+    border: 1px solid var(--line); border-radius: 999px; font-weight: 800; font-size: 18px;
+    background: var(--surface);
+  }
+  .collapsed .chev { flex: 0 0 auto; color: var(--muted); font-size: 20px; width: 28px; text-align: center; }
+  .tuner.open .collapsed { display: none; }
+
+  .expanded { display: none; }
+  .tuner.open .expanded { display: block; animation: rise .32s ease both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+
+  .exp-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .exp-head h3 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
+  .seal {
+    display: inline-flex; align-items: center; gap: 7px; min-height: 36px;
+    padding: 6px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
+    background: var(--good-soft); color: var(--good); border: 1px solid var(--good);
+    overflow-wrap: anywhere;
+  }
+  .exp-head .spacer { flex: 1; }
+  .close-btn {
+    width: 48px; height: 48px; flex: 0 0 auto; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--surface); color: var(--text);
+    font-size: 20px; line-height: 1; display: grid; place-items: center;
+  }
+
+  .status-line {
+    margin: 10px 0 0; display: flex; align-items: center; gap: 9px;
+    font-size: 15px; font-weight: 650; line-height: 1.35;
+  }
+  .status-dot { width: 12px; height: 12px; flex: 0 0 auto; border-radius: 999px; background: var(--muted); }
+  .device[data-state="listening"] .status-dot { background: var(--warn); animation: pulse 1.1s ease-in-out infinite; }
+  .device[data-state="intune"] .status-dot { background: var(--good); }
+  .device[data-state="denied"] .status-dot { background: #c0392b; }
+  @keyframes pulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.35); opacity: .65; } }
+
+  /* Palco limpo */
+  .palco { text-align: center; padding-top: 10px; }
+  .palco-grid { display: flex; align-items: center; justify-content: center; gap: 14px; }
+  .palco-note { flex: 0 0 auto; min-width: 118px; }
+  .big-note { font-size: 88px; font-weight: 800; letter-spacing: -0.05em; line-height: 1; margin: 0; }
+  .device[data-device="tablet"] .big-note { font-size: 128px; }
+  .device[data-device="tablet"] .palco-note { min-width: 170px; }
+  .freq { color: var(--muted); font-size: 15px; margin-top: 2px; }
+  .cents-line { font-size: 20px; font-weight: 750; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .device[data-state="intune"] .big-note, .device[data-state="intune"] .cents-line { color: var(--good); }
+  .device[data-state="listening"] .cents-line { color: var(--warn); }
+  .device[data-state="silent"] .big-note, .device[data-state="denied"] .big-note { color: var(--muted); opacity: .55; }
+  .gauge { width: min(232px, 58vw); margin: 0; display: block; flex: 0 1 auto; }
+  .device[data-device="tablet"] .gauge { width: 400px; }
+  .gauge .arc { fill: none; stroke: var(--line); stroke-width: 10; stroke-linecap: round; }
+  .gauge .zone { fill: none; stroke: var(--good); stroke-width: 10; stroke-linecap: round; opacity: .85; }
+  .gauge .needle { stroke: var(--accent); stroke-width: 5; stroke-linecap: round; transition: transform .16s ease-out; transform-origin: 160px 150px; }
+  .device[data-state="intune"] .gauge .needle { stroke: var(--good); }
+  .device[data-state="silent"] .gauge .needle, .device[data-state="denied"] .gauge .needle { stroke: var(--muted); opacity: .4; }
+  .gauge .hub { fill: var(--surface); stroke: var(--line); stroke-width: 2; }
+  .gauge text { fill: var(--muted); font-size: 13px; font-weight: 650; text-anchor: middle; font-variant-numeric: tabular-nums; }
+
+  /* Focada */
+  .focada { display: none; padding-top: 12px; }
+  .device[data-ui="focada"] .palco { display: none; }
+  .device[data-ui="focada"] .focada { display: block; }
+  .focada-grid { display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: center; }
+  .note-ring {
+    width: 148px; height: 148px; border-radius: 999px; border: 3px solid var(--line);
+    display: grid; place-items: center; text-align: center; background: var(--surface);
+  }
+  .device[data-device="tablet"] .note-ring { width: 200px; height: 200px; }
+  .note-ring .big-note { font-size: 72px; margin: 0; }
+  .device[data-device="tablet"] .note-ring .big-note { font-size: 98px; }
+  .device[data-state="intune"] .note-ring { border-color: var(--good); background: var(--good-soft); }
+  .focada-side { min-width: 0; }
+  .focada-cents { font-size: 54px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; font-variant-numeric: tabular-nums; }
+  .device[data-device="tablet"] .focada-cents { font-size: 72px; }
+  .focada-cents small { font-size: 17px; font-weight: 700; color: var(--muted); letter-spacing: 0; }
+  .device[data-state="intune"] .focada-cents { color: var(--good); }
+  .device[data-state="listening"] .focada-cents { color: var(--warn); }
+  .device[data-state="silent"] .focada-cents, .device[data-state="denied"] .focada-cents { color: var(--muted); }
+  .track-wrap { margin-top: 16px; }
+  .track { position: relative; height: 14px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); }
+  .track .center-zone { position: absolute; left: 46%; width: 8%; top: 0; bottom: 0; background: var(--good); opacity: .55; border-radius: 999px; }
+  .track .marker {
+    position: absolute; top: 50%; width: 26px; height: 26px; border-radius: 999px;
+    background: var(--accent); border: 3px solid var(--bar); transform: translate(-50%, -50%);
+    transition: left .16s ease-out; box-shadow: 0 2px 8px rgba(0,0,0,.25);
+  }
+  .device[data-state="intune"] .track .marker { background: var(--good); }
+  .device[data-state="silent"] .track .marker, .device[data-state="denied"] .track .marker { background: var(--muted); opacity: .5; }
+  .scale { display: flex; justify-content: space-between; color: var(--muted); font-size: 12.5px; font-weight: 650; margin-top: 7px; font-variant-numeric: tabular-nums; }
+  .focada .freq { margin-top: 10px; }
+
+  .strings { display: flex; gap: 8px; margin-top: 14px; }
+  .strings button {
+    flex: 1 1 0; min-height: 52px; border-radius: 16px; border: 1px solid var(--line);
+    background: var(--surface); color: var(--text); font-size: 19px; font-weight: 800;
+    transition: background .18s ease, color .18s ease, border-color .18s ease;
+  }
+  .device[data-device="tablet"] .strings button { min-height: 60px; font-size: 22px; }
+  .strings button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff7ec; }
+  .device[data-state="intune"] .strings button[aria-pressed="true"] { background: var(--good); border-color: var(--good); }
+
+  .denied-box {
+    display: none; margin-top: 14px; border: 1px solid var(--line); border-radius: 18px;
+    background: var(--surface); padding: 16px; text-align: left;
+  }
+  .device[data-state="denied"] .denied-box { display: block; }
+  .denied-box p { margin: 0 0 12px; font-size: 14.5px; line-height: 1.5; color: var(--text); }
+  .allow-btn {
+    border: 0; border-radius: 999px; padding: 12px 22px; font-weight: 750; font-size: 15px;
+    background: var(--accent); color: #fff7ec; width: 100%;
+  }
+
+  .privacy {
+    margin: 14px 2px 0; font-size: 13px; line-height: 1.55; color: var(--muted);
+    display: flex; gap: 9px; align-items: flex-start;
+  }
+  .privacy svg { flex: 0 0 auto; margin-top: 1px; }
+  .privacy b { color: var(--text); }
+
+  .simulate-in {
+    margin-top: 14px; width: 100%; border: 1px solid var(--accent); border-radius: 999px;
+    background: transparent; color: var(--accent); font-weight: 750; font-size: 15px; padding: 12px 20px;
+  }
+  .simulate-in:active { transform: scale(.99); }
+  .device[data-state="denied"] .simulate-in { display: none; }
+
+  .audit {
+    max-width: 980px; margin: 26px auto 0; background: #f7f5f0; border: 1px solid #d8d2c6;
+    border-radius: 18px; padding: 16px 18px; font-size: 14px; line-height: 1.6; color: #454037;
+  }
+  .audit h2 { margin: 0 0 8px; font-size: 16px; color: #1c1a17; }
+  .audit ul { margin: 0; padding-left: 20px; }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<header class="preview-head">
+  <h1 data-i18n="previewTitle">Tonka: prévia do afinador</h1>
+  <p data-i18n="previewSub">Afinador como barra embaixo, expansível, sem tela separada. Use os controles para trocar interface, tema, aparelho, idioma e estado. Toque na barra para abrir e no X para fechar.</p>
+</header>
+
+<section class="controls" aria-label="Controles da prévia">
+  <div class="ctl-group">
+    <span data-i18n="ctlInterface">Interface</span>
+    <div class="seg" id="ctl-ui">
+      <button type="button" data-value="palco" aria-pressed="true" data-i18n="uiPalco">Palco limpo</button>
+      <button type="button" data-value="focada" aria-pressed="false" data-i18n="uiFocada">Focada</button>
+    </div>
+  </div>
+  <div class="ctl-group">
+    <span data-i18n="ctlTheme">Tema</span>
+    <div class="seg" id="ctl-theme">
+      <button type="button" data-value="light" aria-pressed="true" data-i18n="themeLight">Claro</button>
+      <button type="button" data-value="dark" aria-pressed="false" data-i18n="themeDark">Escuro</button>
+      <button type="button" data-value="oled" aria-pressed="false">OLED</button>
+    </div>
+  </div>
+  <div class="ctl-group">
+    <span data-i18n="ctlDevice">Aparelho</span>
+    <div class="seg" id="ctl-device">
+      <button type="button" data-value="phone" aria-pressed="true" data-i18n="devicePhone">Celular</button>
+      <button type="button" data-value="tablet" aria-pressed="false" data-i18n="deviceTablet">Tablet</button>
+    </div>
+  </div>
+  <div class="ctl-group">
+    <span data-i18n="ctlLang">Idioma</span>
+    <div class="seg" id="ctl-lang">
+      <button type="button" data-value="pt" aria-pressed="true">PT</button>
+      <button type="button" data-value="en" aria-pressed="false">EN</button>
+      <button type="button" data-value="es" aria-pressed="false">ES</button>
+    </div>
+  </div>
+  <div class="ctl-group">
+    <span data-i18n="ctlState">Estado</span>
+    <div class="seg" id="ctl-state">
+      <button type="button" data-value="silent" aria-pressed="false" data-i18n="stateSilent">Sem som</button>
+      <button type="button" data-value="listening" aria-pressed="true" data-i18n="stateListening">Ouvindo</button>
+      <button type="button" data-value="intune" aria-pressed="false" data-i18n="stateIntune">Afinado</button>
+      <button type="button" data-value="denied" aria-pressed="false" data-i18n="stateDenied">Permissão negada</button>
+    </div>
+  </div>
+  <button type="button" class="simulate-ctl" id="simulate-top" data-i18n="simulate">Simular aproximação</button>
+</section>
+
+<div class="stage">
+  <div class="device" id="device" data-ui="palco" data-theme="light" data-device="phone" data-state="listening">
+    <div class="statusbar"><span>21:47</span><span>5G&nbsp;&nbsp;▰▰▰▱</span></div>
+    <div class="appbar">
+      <div class="logo" aria-hidden="true">T</div>
+      <div>
+        <h2>Tonka</h2>
+        <small data-i18n="connected">Tank-G conectado</small>
+      </div>
+      <div class="spacer"></div>
+      <button type="button" class="icon-btn" data-i18n-aria="settings" aria-label="Ajustes">⚙</button>
+    </div>
+
+    <main class="main">
+      <section class="preset">
+        <small data-i18n="presetLabel">Preset 01</small>
+        <h3 data-i18n="presetName">Palco limpo</h3>
+        <p data-i18n="presetSub">Limpo com um toque de drive</p>
+      </section>
+      <section class="chain" aria-label="Cadeia de efeitos">
+        <div class="block"><b>Drive</b><span data-i18n="blockOn">Ligado</span><span class="dot"></span></div>
+        <div class="block"><b>Amp</b><span data-i18n="blockOn">Ligado</span><span class="dot"></span></div>
+        <div class="block off"><b>Delay</b><span data-i18n="blockOff">Desligado</span><span class="dot"></span></div>
+      </section>
+      <p class="hint" data-i18n="hint">O afinador mora na barra de baixo. Nada de tela separada: abre, afina e fecha sem sair do preset.</p>
+    </main>
+
+    <section class="tuner open" id="tuner" aria-label="Afinador">
+      <div class="grab" aria-hidden="true"></div>
+
+      <button type="button" class="collapsed" id="collapsed" aria-expanded="false">
+        <span class="mic-badge" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        </span>
+        <span class="who">
+          <b data-i18n="tuner">Afinador</b>
+          <span data-i18n="collapsedSub">Microfone do celular, toque para abrir</span>
+        </span>
+        <span class="note-chip" id="collapsed-note">E</span>
+        <span class="chev" aria-hidden="true">⌃</span>
+      </button>
+
+      <div class="expanded" id="expanded">
+        <div class="exp-head">
+          <h3 data-i18n="tuner">Afinador</h3>
+          <span class="seal">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18.5h2"/></svg>
+            <span data-i18n="seal">Microfone do celular</span>
+          </span>
+          <span class="spacer"></span>
+          <button type="button" class="close-btn" id="close-btn" data-i18n-aria="close" aria-label="Fechar afinador">✕</button>
+        </div>
+
+        <p class="status-line"><span class="status-dot" aria-hidden="true"></span><span id="status-text">Ouvindo. Toque a corda E.</span></p>
+
+        <div class="palco">
+          <div class="palco-grid">
+            <div class="palco-note">
+              <div class="big-note" id="note-palco">E</div>
+              <div class="freq" id="freq-palco">82,4 Hz</div>
+              <div class="cents-line" id="cents-palco">-18 cents</div>
+            </div>
+          <svg class="gauge" viewBox="0 0 320 178" role="img" aria-label="Agulha de afinação">
+            <path class="arc" d="M 30 150 A 130 130 0 0 1 290 150"></path>
+            <path class="zone" d="M 145 22 A 130 130 0 0 1 175 22"></path>
+            <line class="needle" id="needle" x1="160" y1="150" x2="160" y2="46"></line>
+            <circle class="hub" cx="160" cy="150" r="11"></circle>
+            <text x="30" y="172">-50</text>
+            <text x="82" y="172">-25</text>
+            <text x="160" y="172">0</text>
+            <text x="238" y="172">+25</text>
+            <text x="290" y="172">+50</text>
+          </svg>
+          </div>
+        </div>
+
+        <div class="focada">
+          <div class="focada-grid">
+            <div class="note-ring"><div class="big-note" id="note-focada">E</div></div>
+            <div class="focada-side">
+              <div class="focada-cents"><span id="cents-focada">-18</span> <small>cents</small></div>
+              <div class="freq" id="freq-focada">82,4 Hz</div>
+              <div class="track-wrap">
+                <div class="track"><span class="center-zone"></span><span class="marker" id="marker"></span></div>
+                <div class="scale"><span>-50</span><span>-25</span><span>0</span><span>+25</span><span>+50</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="strings" id="strings" role="group" aria-label="Cordas"></div>
+
+        <div class="denied-box">
+          <p data-i18n="deniedText">Sem permissão do microfone o afinador não escuta. A permissão vale só com a barra aberta e pode ser revogada nos ajustes do celular.</p>
+          <button type="button" class="allow-btn" id="allow-btn" data-i18n="allow">Permitir microfone do celular</button>
+        </div>
+
+        <p class="privacy">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+          <span><b data-i18n="privacyBold">Nada gravado, nada enviado.</b> <span data-i18n="privacyRest">O microfone do celular só escuta enquanto esta barra estiver aberta. Fone ou pedal Bluetooth nunca é usado como microfone.</span></span>
+        </p>
+
+        <button type="button" class="simulate-in" id="simulate-in" data-i18n="simulate">Simular aproximação</button>
+      </div>
+    </section>
+  </div>
+</div>
+
+<section class="audit">
+  <h2 data-i18n="auditTitle">Auditoria da prévia</h2>
+  <ul>
+    <li data-i18n="audit1">Barra recolhida com 60px de altura mínima e nota visível. Expandida com nota grande, cents, agulha e cordas E A D G B e.</li>
+    <li data-i18n="audit2">Todos os botões têm pelo menos 48px de altura e 48px de largura. Cordas com 52px no celular e 60px no tablet. X de fechar com 48px.</li>
+    <li data-i18n="audit3">Celular com 400px de largura e tablet com 860px, sempre dentro da tela. Textos quebram de linha, nada fica cortado nos três idiomas.</li>
+    <li data-i18n="audit4">Quatro estados simulados: sem som, ouvindo, afinado e permissão negada. A simulação aproxima os cents até zero.</li>
+  </ul>
+</section>
+
+<script>
+(function () {
+  var STRINGS = [
+    { name: "E", freq: { pt: "82,4 Hz", en: "82.4 Hz", es: "82,4 Hz" } },
+    { name: "A", freq: { pt: "110,0 Hz", en: "110.0 Hz", es: "110,0 Hz" } },
+    { name: "D", freq: { pt: "146,8 Hz", en: "146.8 Hz", es: "146,8 Hz" } },
+    { name: "G", freq: { pt: "196,0 Hz", en: "196.0 Hz", es: "196,0 Hz" } },
+    { name: "B", freq: { pt: "246,9 Hz", en: "246.9 Hz", es: "246,9 Hz" } },
+    { name: "e", freq: { pt: "329,6 Hz", en: "329.6 Hz", es: "329,6 Hz" } }
+  ];
+
+  var I18N = {
+    pt: {
+      previewTitle: "Tonka: prévia do afinador",
+      previewSub: "Afinador como barra embaixo, expansível, sem tela separada. Use os controles para trocar interface, tema, aparelho, idioma e estado. Toque na barra para abrir e no X para fechar.",
+      ctlInterface: "Interface", ctlTheme: "Tema", ctlDevice: "Aparelho", ctlLang: "Idioma", ctlState: "Estado",
+      uiPalco: "Palco limpo", uiFocada: "Focada", themeLight: "Claro", themeDark: "Escuro",
+      devicePhone: "Celular", deviceTablet: "Tablet",
+      stateSilent: "Sem som", stateListening: "Ouvindo", stateIntune: "Afinado", stateDenied: "Permissão negada",
+      simulate: "Simular aproximação", connected: "Tank-G conectado", settings: "Ajustes",
+      presetLabel: "Preset 01", presetName: "Palco limpo", presetSub: "Limpo com um toque de drive",
+      blockOn: "Ligado", blockOff: "Desligado",
+      hint: "O afinador mora na barra de baixo. Nada de tela separada: abre, afina e fecha sem sair do preset.",
+      tuner: "Afinador", collapsedSub: "Microfone do celular, toque para abrir",
+      seal: "Microfone do celular", close: "Fechar afinador",
+      deniedText: "Sem permissão do microfone o afinador não escuta. A permissão vale só com a barra aberta e pode ser revogada nos ajustes do celular.",
+      allow: "Permitir microfone do celular",
+      privacyBold: "Nada gravado, nada enviado.",
+      privacyRest: "O microfone do celular só escuta enquanto esta barra estiver aberta. Fone ou pedal Bluetooth nunca é usado como microfone.",
+      statusSilent: "Sem som. Toque uma corda perto do celular.",
+      statusListening: "Ouvindo. Toque a corda {note}.",
+      statusApproaching: "Quase lá. Ajuste devagar a tarraxa.",
+      statusIntune: "Afinado. Pode tocar.",
+      statusDenied: "Permissão do microfone negada.",
+      auditTitle: "Auditoria da prévia",
+      audit1: "Barra recolhida com 60px de altura mínima e nota visível. Expandida com nota grande, cents, agulha e cordas E A D G B e.",
+      audit2: "Todos os botões têm pelo menos 48px de altura e 48px de largura. Cordas com 52px no celular e 60px no tablet. X de fechar com 48px.",
+      audit3: "Celular com 400px de largura e tablet com 860px, sempre dentro da tela. Textos quebram de linha, nada fica cortado nos três idiomas.",
+      audit4: "Quatro estados simulados: sem som, ouvindo, afinado e permissão negada. A simulação aproxima os cents até zero."
+    },
+    en: {
+      previewTitle: "Tonka: tuner preview",
+      previewSub: "Tuner as an expandable bottom bar, no separate screen. Use the controls to switch interface, theme, device, language and state. Tap the bar to open it and the X to close it.",
+      ctlInterface: "Interface", ctlTheme: "Theme", ctlDevice: "Device", ctlLang: "Language", ctlState: "State",
+      uiPalco: "Clean stage", uiFocada: "Focused", themeLight: "Light", themeDark: "Dark",
+      devicePhone: "Phone", deviceTablet: "Tablet",
+      stateSilent: "No sound", stateListening: "Listening", stateIntune: "In tune", stateDenied: "Permission denied",
+      simulate: "Simulate tuning approach", connected: "Tank-G connected", settings: "Settings",
+      presetLabel: "Preset 01", presetName: "Clean stage", presetSub: "Clean with a touch of drive",
+      blockOn: "On", blockOff: "Off",
+      hint: "The tuner lives in the bottom bar. No separate screen: open it, tune, close it, all without leaving the preset.",
+      tuner: "Tuner", collapsedSub: "Phone microphone, tap to open",
+      seal: "Phone microphone", close: "Close tuner",
+      deniedText: "Without microphone permission the tuner cannot listen. Permission applies only while the bar is open and can be revoked in the phone settings.",
+      allow: "Allow phone microphone",
+      privacyBold: "Nothing recorded, nothing sent.",
+      privacyRest: "The phone microphone only listens while this bar is open. A Bluetooth headset or pedal is never used as the microphone.",
+      statusSilent: "No sound. Play a string near the phone.",
+      statusListening: "Listening. Play the {note} string.",
+      statusApproaching: "Almost there. Turn the tuning peg slowly.",
+      statusIntune: "In tune. Ready to play.",
+      statusDenied: "Microphone permission denied.",
+      auditTitle: "Preview audit",
+      audit1: "Collapsed bar at least 60px tall with the note visible. Expanded with a big note, cents, needle and E A D G B e strings.",
+      audit2: "Every button is at least 48px tall and 48px wide. Strings are 52px on phone and 60px on tablet. Close X is 48px.",
+      audit3: "Phone 400px wide and tablet 860px wide, always inside the screen. Text wraps, nothing is cut off in any of the three languages.",
+      audit4: "Four simulated states: no sound, listening, in tune and permission denied. The simulation brings cents down to zero."
+    },
+    es: {
+      previewTitle: "Tonka: vista previa del afinador",
+      previewSub: "Afinador como barra inferior expandible, sin pantalla separada. Usa los controles para cambiar interfaz, tema, dispositivo, idioma y estado. Toca la barra para abrirla y la X para cerrarla.",
+      ctlInterface: "Interfaz", ctlTheme: "Tema", ctlDevice: "Dispositivo", ctlLang: "Idioma", ctlState: "Estado",
+      uiPalco: "Escenario limpio", uiFocada: "Enfocada", themeLight: "Claro", themeDark: "Oscuro",
+      devicePhone: "Celular", deviceTablet: "Tableta",
+      stateSilent: "Sin sonido", stateListening: "Escuchando", stateIntune: "Afinado", stateDenied: "Permiso denegado",
+      simulate: "Simular acercamiento", connected: "Tank-G conectado", settings: "Ajustes",
+      presetLabel: "Preset 01", presetName: "Escenario limpio", presetSub: "Limpio con un toque de drive",
+      blockOn: "Activado", blockOff: "Desactivado",
+      hint: "El afinador vive en la barra inferior. Sin pantalla separada: ábrelo, afina y ciérralo sin salir del preset.",
+      tuner: "Afinador", collapsedSub: "Micrófono del celular, toca para abrir",
+      seal: "Micrófono del celular", close: "Cerrar afinador",
+      deniedText: "Sin permiso del micrófono el afinador no escucha. El permiso vale solo con la barra abierta y se puede revocar en los ajustes del celular.",
+      allow: "Permitir micrófono del celular",
+      privacyBold: "Nada grabado, nada enviado.",
+      privacyRest: "El micrófono del celular solo escucha mientras esta barra esté abierta. Un auricular o pedal Bluetooth nunca se usa como micrófono.",
+      statusSilent: "Sin sonido. Toca una cuerda cerca del celular.",
+      statusListening: "Escuchando. Toca la cuerda {note}.",
+      statusApproaching: "Casi listo. Gira la clavija despacio.",
+      statusIntune: "Afinado. A tocar.",
+      statusDenied: "Permiso del micrófono denegado.",
+      auditTitle: "Auditoría de la vista previa",
+      audit1: "Barra cerrada con 60px de altura mínima y nota visible. Expandida con nota grande, cents, aguja y cuerdas E A D G B e.",
+      audit2: "Todos los botones miden al menos 48px de alto y 48px de ancho. Cuerdas de 52px en celular y 60px en tableta. La X de cerrar mide 48px.",
+      audit3: "Celular de 400px de ancho y tableta de 860px, siempre dentro de la pantalla. El texto se ajusta, nada se corta en los tres idiomas.",
+      audit4: "Cuatro estados simulados: sin sonido, escuchando, afinado y permiso denegado. La simulación acerca los cents hasta cero."
+    }
+  };
+
+  var state = { lang: "pt", stringIndex: 0, cents: -18, mode: "listening", timer: null };
+  var device = document.getElementById("device");
+  var tuner = document.getElementById("tuner");
+  var collapsed = document.getElementById("collapsed");
+  var stringsBox = document.getElementById("strings");
+
+  STRINGS.forEach(function (s, i) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.textContent = s.name;
+    b.setAttribute("aria-pressed", i === 0 ? "true" : "false");
+    b.addEventListener("click", function () {
+      state.stringIndex = i;
+      if (state.mode === "intune") { state.cents = 0; }
+      else if (state.mode === "listening") { state.cents = -18; }
+      render();
+    });
+    stringsBox.appendChild(b);
+  });
+
+  function t(key) { return I18N[state.lang][key] || key; }
+
+  function render() {
+    var s = STRINGS[state.stringIndex];
+    var cents = Math.round(state.cents);
+    var centsText = (cents > 0 ? "+" : "") + cents;
+    var showCents = state.mode === "listening" || state.mode === "intune";
+
+    document.getElementById("note-palco").textContent = s.name;
+    document.getElementById("note-focada").textContent = s.name;
+    document.getElementById("collapsed-note").textContent = s.name;
+    document.getElementById("freq-palco").textContent = s.freq[state.lang];
+    document.getElementById("freq-focada").textContent = s.freq[state.lang];
+    document.getElementById("cents-palco").textContent = showCents ? centsText + " cents" : "-- cents";
+    document.getElementById("cents-focada").textContent = showCents ? centsText : "--";
+
+    var angle = showCents ? Math.max(-50, Math.min(50, cents)) * 1.1 : 0;
+    document.getElementById("needle").style.transform = "rotate(" + angle + "deg)";
+    var pct = showCents ? 50 + Math.max(-50, Math.min(50, cents)) : 50;
+    document.getElementById("marker").style.left = pct + "%";
+
+    var status = "";
+    if (state.mode === "silent") { status = t("statusSilent"); }
+    else if (state.mode === "denied") { status = t("statusDenied"); }
+    else if (state.mode === "intune") { status = t("statusIntune"); }
+    else if (Math.abs(cents) <= 8 && cents !== 0) { status = t("statusApproaching"); }
+    else { status = t("statusListening").replace("{note}", s.name); }
+    document.getElementById("status-text").textContent = status;
+
+    Array.prototype.forEach.call(stringsBox.children, function (b, i) {
+      b.setAttribute("aria-pressed", i === state.stringIndex ? "true" : "false");
+    });
+    device.setAttribute("data-state", state.mode);
+    syncSeg("ctl-state", state.mode);
+  }
+
+  function applyLang() {
+    document.documentElement.lang = state.lang === "pt" ? "pt-BR" : state.lang;
+    document.querySelectorAll("[data-i18n]").forEach(function (el) {
+      el.textContent = t(el.getAttribute("data-i18n"));
+    });
+    document.querySelectorAll("[data-i18n-aria]").forEach(function (el) {
+      el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria")));
+    });
+    render();
+  }
+
+  function syncSeg(id, value) {
+    document.querySelectorAll("#" + id + " button").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-value") === value ? "true" : "false");
+    });
+  }
+
+  function bindSeg(id, fn) {
+    document.querySelectorAll("#" + id + " button").forEach(function (b) {
+      b.addEventListener("click", function () {
+        syncSeg(id, b.getAttribute("data-value"));
+        fn(b.getAttribute("data-value"));
+      });
+    });
+  }
+
+  function setMode(mode) {
+    stopSim();
+    state.mode = mode;
+    if (mode === "intune") { state.cents = 0; }
+    if (mode === "listening") { state.cents = -18; }
+    render();
+  }
+
+  bindSeg("ctl-ui", function (v) { device.setAttribute("data-ui", v); });
+  bindSeg("ctl-theme", function (v) { device.setAttribute("data-theme", v); });
+  bindSeg("ctl-device", function (v) { device.setAttribute("data-device", v); });
+  bindSeg("ctl-lang", function (v) { state.lang = v; applyLang(); });
+  bindSeg("ctl-state", function (v) { setMode(v); });
+
+  function openBar() {
+    tuner.classList.add("open");
+    collapsed.setAttribute("aria-expanded", "true");
+  }
+  function closeBar() {
+    tuner.classList.remove("open");
+    collapsed.setAttribute("aria-expanded", "false");
+    stopSim();
+  }
+  collapsed.addEventListener("click", openBar);
+  document.getElementById("close-btn").addEventListener("click", closeBar);
+  document.getElementById("allow-btn").addEventListener("click", function () { setMode("listening"); });
+
+  function stopSim() {
+    if (state.timer) { clearInterval(state.timer); state.timer = null; }
+  }
+
+  function simulate() {
+    openBar();
+    stopSim();
+    state.mode = "listening";
+    state.cents = -38;
+    render();
+    var step = 0;
+    var total = 42;
+    state.timer = setInterval(function () {
+      step += 1;
+      var p = step / total;
+      var eased = 1 - Math.pow(1 - p, 3);
+      var wobble = Math.sin(step * 1.4) * (1 - p) * 3;
+      state.cents = -38 * (1 - eased) + wobble;
+      if (step >= total) {
+        stopSim();
+        state.cents = 0;
+        state.mode = "intune";
+      }
+      render();
+    }, 60);
+  }
+  document.getElementById("simulate-top").addEventListener("click", simulate);
+  document.getElementById("simulate-in").addEventListener("click", simulate);
+
+  var q = new URLSearchParams(location.search);
+  if (q.get("ui")) { device.setAttribute("data-ui", q.get("ui")); syncSeg("ctl-ui", q.get("ui")); }
+  if (q.get("theme")) { device.setAttribute("data-theme", q.get("theme")); syncSeg("ctl-theme", q.get("theme")); }
+  if (q.get("device")) { device.setAttribute("data-device", q.get("device")); syncSeg("ctl-device", q.get("device")); }
+  if (q.get("lang")) { state.lang = q.get("lang"); syncSeg("ctl-lang", state.lang); }
+  if (q.get("state")) { state.mode = q.get("state"); if (state.mode === "intune") { state.cents = 0; } }
+  if (q.get("open") === "0") { closeBar(); } else { openBar(); }
+
+  applyLang();
+})();
+</script>
+</body>
+</html>

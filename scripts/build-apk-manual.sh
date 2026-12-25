@@ -5,14 +5,14 @@
 # .tools/kotlin-cache. O D8 do SDK 34 recusa class file acima
 # do Java 17, por isso javac e Kotlin miram 17 sempre.
 # Uso: ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-#      ./scripts/build-apk-manual.sh 2.5.2 20
+#      ./scripts/build-apk-manual.sh 2.5.3 21
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SDK="${ANDROID_HOME:?defina ANDROID_HOME}"
 JDK="${JAVA_HOME:?defina JAVA_HOME}"
 CACHE="${KOTLIN_CACHE:-.tools/kotlin-cache}"
-VERSAO="${1:-2.5.2}"
-CODIGO="${2:-20}"
+VERSAO="${1:-2.5.3}"
+CODIGO="${2:-21}"
 BT="$SDK/build-tools/34.0.0"
 KC=$(find "$CACHE" -name "kotlin-compiler-embeddable-2.0.20.jar" | head -1)
 KS=$(find "$CACHE" -name "kotlin-stdlib-2.0.20.jar" | head -1)

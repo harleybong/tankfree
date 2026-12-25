@@ -95,9 +95,6 @@ class MainActivity : Activity() {
     // ou OLED que tinha escolhido antes da renomeação.
     private var interfaceMode = "palco"
     private var appearance = "claro"
-    // Liquid glass: pele de vidro translúcido sobre as duas
-    // interfaces, escolha nos Ajustes, sem substituir o normal.
-    private var glassMode = false
     private val focada: Boolean get() = interfaceMode == "focada"
     private val oled: Boolean get() = appearance == "oled"
     private val lightTheme: Boolean get() = appearance == "claro"
@@ -120,37 +117,9 @@ class MainActivity : Activity() {
 
     private fun c(hex: String): Int = Color.parseColor(hex)
 
-    // Cores exatas das prévias aprovadas C e F, nos três temas,
-    // e do liquid glass aprovado em 25/12/2026.
+    // Cores exatas das prévias aprovadas C e F, nos três temas.
     private val pal: Palette
         get() = when {
-            glassMode && oled -> Palette(
-                c("#000000"), c("#000000"),
-                Color.argb(13, 255, 255, 255),
-                Color.argb(23, 255, 255, 255),
-                Color.argb(71, 255, 255, 255),
-                c("#FFF5F5"), c("#F3DDE0"), c("#E8C9CC"),
-                c("#D8B4B9"), c("#FF4D5E"), c("#FF7A87"), c("#FFB3BA"),
-                Color.argb(23, 255, 255, 255),
-            )
-            glassMode && lightTheme -> Palette(
-                c("#F3DEDD"), c("#F7E9E7"),
-                Color.argb(107, 255, 255, 255),
-                Color.argb(148, 255, 255, 255),
-                Color.argb(217, 255, 255, 255),
-                c("#2B1418"), c("#4A2A30"), c("#7A565C"),
-                c("#8A646B"), c("#D61F30"), c("#B81F30"), c("#8F1D29"),
-                Color.argb(148, 255, 255, 255),
-            )
-            glassMode -> Palette(
-                c("#1C0D11"), c("#3A1218"),
-                Color.argb(26, 255, 255, 255),
-                Color.argb(41, 255, 255, 255),
-                Color.argb(97, 255, 255, 255),
-                c("#FFF5F5"), c("#F3DDE0"), c("#E8C9CC"),
-                c("#D8B4B9"), c("#FF4D5E"), c("#FF7A87"), c("#FFB3BA"),
-                Color.argb(41, 255, 255, 255),
-            )
             focada && oled -> Palette(
                 c("#000000"), c("#000000"), c("#000000"), c("#0A0A0A"),
                 c("#2C2C2C"), c("#FFFFFF"), c("#E8E8E8"), c("#C9C9C9"),
@@ -372,7 +341,8 @@ class MainActivity : Activity() {
                 "normal" -> "escuro"
                 else -> "claro"
             }
-        glassMode = prefs.safeBoolean("liquid_glass", false)
+        // Preferência antiga removida na 2.5.3, saneada na abertura.
+        prefs.edit().remove("liquid_glass").apply()
         paramsOpenPalco = prefs.safeBoolean("parametros_palco", true)
         paramsOpenFocada = prefs.safeBoolean("parametros_focada", false)
         focusBlock = (prefs.safeLong("bloco_foco", 1L).toInt())
@@ -956,74 +926,10 @@ class MainActivity : Activity() {
     private inner class StageBackground : Drawable() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        private fun glowShaders(w: Int, h: Int): List<RadialGradient> =
-            if (!glassMode) {
-                emptyList()
-            } else if (oled) {
-                listOf(
-                    RadialGradient(
-                        w * 0.85f, 0f, maxOf(1f, w * 1.05f),
-                        intArrayOf(Color.argb(128, 160, 25, 40), Color.TRANSPARENT),
-                        floatArrayOf(0f, 0.65f), Shader.TileMode.CLAMP,
-                    ),
-                )
-            } else if (lightTheme) {
-                listOf(
-                    RadialGradient(
-                        w * 0.85f, 0f, maxOf(1f, w * 1.05f),
-                        intArrayOf(Color.argb(191, 255, 120, 130), Color.TRANSPARENT),
-                        floatArrayOf(0f, 0.65f), Shader.TileMode.CLAMP,
-                    ),
-                    RadialGradient(
-                        0f, h * 0.55f, maxOf(1f, w * 0.95f),
-                        intArrayOf(Color.argb(230, 255, 180, 170), Color.TRANSPARENT),
-                        floatArrayOf(0f, 0.65f), Shader.TileMode.CLAMP,
-                    ),
-                    RadialGradient(
-                        w * 0.9f, h.toFloat(), maxOf(1f, w * 0.8f),
-                        intArrayOf(Color.argb(204, 255, 210, 180), Color.TRANSPARENT),
-                        floatArrayOf(0f, 0.65f), Shader.TileMode.CLAMP,
-                    ),
-                )
-            } else {
-                listOf(
-                    RadialGradient(
-                        w * 0.85f, 0f, maxOf(1f, w * 1.05f),
-                        intArrayOf(Color.argb(217, 230, 57, 70), Color.TRANSPARENT),
-                        floatArrayOf(0f, 0.65f), Shader.TileMode.CLAMP,
-                    ),
-                    RadialGradient(
-                        0f, h * 0.55f, maxOf(1f, w * 0.95f),
-                        intArrayOf(Color.argb(230, 140, 20, 35), Color.TRANSPARENT),
-                        floatArrayOf(0f, 0.65f), Shader.TileMode.CLAMP,
-                    ),
-                    RadialGradient(
-                        w * 0.9f, h.toFloat(), maxOf(1f, w * 0.8f),
-                        intArrayOf(Color.argb(115, 255, 120, 90), Color.TRANSPARENT),
-                        floatArrayOf(0f, 0.65f), Shader.TileMode.CLAMP,
-                    ),
-                )
-            }
-
         override fun draw(canvas: Canvas) {
             val b = bounds
             if (b.width() <= 0 || b.height() <= 0) return
             try {
-                if (glassMode) {
-                    // Fundo vermelho desfocado da prévia liquid
-                    // glass: base escura, clara ou preta com os
-                    // brilhos radiais por cima. Os cartões de
-                    // vidro translúcido leem esse fundo.
-                    paint.shader = null
-                    paint.color = pal.bg
-                    canvas.drawRect(b, paint)
-                    for (glow in glowShaders(b.width(), b.height())) {
-                        paint.shader = glow
-                        canvas.drawRect(b, paint)
-                    }
-                    paint.shader = null
-                    return
-                }
                 if (oled || !focada) {
                     // Palco limpo é fundo plano e arejado, sem
                     // brilho. OLED é preto puro nas duas.
@@ -1113,22 +1019,9 @@ class MainActivity : Activity() {
             }
             body.color = pal.card2
             canvas.drawCircle(c, c, r - dp(7), body)
-            if (glassMode) {
-                // Brilho de vidro no canto da rodinha, como na
-                // prévia, sem gradiente novo a cada desenho.
-                body.color = Color.argb(
-                    if (lightTheme) 90 else 64, 255, 255, 255,
-                )
-                canvas.drawCircle(
-                    c - (r - dp(7)) * 0.38f,
-                    c - (r - dp(7)) * 0.42f,
-                    (r - dp(7)) * 0.42f,
-                    body,
-                )
-            }
             ring.color = pal.line
             canvas.drawCircle(c, c, r - dp(7), ring)
-            mark.color = if (glassMode) red else paper
+            mark.color = paper
             val angle = Math.toRadians((135f + 270f * fraction.coerceIn(0f, 1f)).toDouble())
             val inner = r - dp(16)
             val outer = r - dp(9)
@@ -1795,20 +1688,11 @@ class MainActivity : Activity() {
         val items = navItems()
         for (name in items) {
             val active = tab == name || (name == "Conectar" && tab == "Pedal")
-            val fg = when {
-                active && glassMode -> paper
-                active -> Color.WHITE
-                else -> navInactive
-            }
+            val fg = if (active) Color.WHITE else navInactive
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = when {
-                    active && glassMode ->
-                        rounded(pal.card2, 999, pal.line)
-                    active -> rounded(red, 999)
-                    else -> null
-                }
+                background = if (active) rounded(red, 999) else null
                 setPadding(dp(10), dp(8), dp(10), dp(8))
                 minimumHeight = dp(48)
                 contentDescription = I18n.tr(name)
@@ -1874,7 +1758,7 @@ class MainActivity : Activity() {
             val trackH = dp(if (focadaSize) 30 else 23).toFloat()
             val left = (width - trackW) / 2f
             val top = (height - trackH) / 2f
-            fill.color = if (on) red else if (glassMode) pal.card2 else pal.line
+            fill.color = if (on) red else pal.line
             canvas.drawRoundRect(
                 RectF(left, top, left + trackW, top + trackH),
                 trackH / 2f,
@@ -3468,15 +3352,15 @@ class MainActivity : Activity() {
             contentDescription = I18n.tr("Parâmetros completos")
             isClickable = true
         }
+        val arrow: TextView
         if (focada) {
             head.addView(
                 text("Parâmetros", 15f, muted, bold = true),
             )
-            head.addView(
-                text(if (open) "▴" else "▾", 13f, muted).apply {
-                    setPadding(dp(8), 0, 0, 0)
-                },
-            )
+            arrow = text(if (open) "▴" else "▾", 13f, muted).apply {
+                setPadding(dp(8), 0, 0, 0)
+            }
+            head.addView(arrow)
         } else {
             val titles = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -3496,15 +3380,14 @@ class MainActivity : Activity() {
                     1f,
                 ),
             )
-            head.addView(
-                text(if (open) "▴" else "▾", 16f, muted).apply {
-                    gravity = Gravity.CENTER
-                    background = rounded(pal.card, 10, pal.line)
-                    minWidth = dp(48)
-                    minHeight = dp(48)
-                    setPadding(dp(12), dp(12), dp(12), dp(12))
-                },
-            )
+            arrow = text(if (open) "▴" else "▾", 16f, muted).apply {
+                gravity = Gravity.CENTER
+                background = rounded(pal.card, 10, pal.line)
+                minWidth = dp(48)
+                minHeight = dp(48)
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+            }
+            head.addView(arrow)
         }
         column.addView(head)
         val body = LinearLayout(this).apply {
@@ -3582,8 +3465,10 @@ class MainActivity : Activity() {
                     }
                     .start()
             }
-            // Seta acompanha sem redesenhar a tela inteira.
-            postRender()
+            // Seta acompanha no lugar. Nada de redesenhar a tela:
+            // render() criava ScrollView novo no topo e parecia
+            // reiniciar a tela ao abrir ou fechar parâmetros.
+            arrow.text = if (next) "▴" else "▾"
         }
         return column
     }
@@ -5968,84 +5853,6 @@ class MainActivity : Activity() {
         )
         column.addView(
             row,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(0, 0, 0, dp(6)) },
-        )
-        column.addView(
-            text(
-                "A escolha fica guardada neste aparelho e troca na " +
-                    "hora, sem perder estado nem conexão.",
-                12.5f,
-                muted,
-            ).apply { setPadding(0, 0, 0, dp(10)) },
-        )
-        column.addView(
-            text("Estilo", 16f, redSoft, bold = true).apply {
-                setPadding(0, dp(6), 0, 0)
-            },
-        )
-        column.addView(
-            text(
-                if (glassMode) {
-                    "Liquid glass: vidro translúcido com borda " +
-                        "luminosa sobre fundo vermelho desfocado, " +
-                        "nas duas interfaces."
-                } else {
-                    "Normal: o visual aprovado de cada interface, " +
-                        "sem vidro. Liquid glass é a opção de " +
-                        "vidro translúcido sobre fundo vermelho " +
-                        "desfocado."
-                },
-                13f,
-                muted,
-            ).apply { setPadding(0, dp(6), 0, dp(8)) },
-        )
-        val glassRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        fun glassButton(label: String, value: Boolean): Button =
-            Button(this).apply {
-                text = I18n.tr(label)
-                isAllCaps = false
-                textSize = 14f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                val active = glassMode == value
-                setTextColor(if (active) Color.WHITE else paper)
-                background = rounded(
-                    if (active) red else pal.card,
-                    999,
-                    if (active) null else pal.line,
-                )
-                minimumHeight = dp(48)
-                setPadding(dp(8), dp(11), dp(8), dp(11))
-                setOnClickListener {
-                    if (glassMode != value) {
-                        CrashCapture.breadcrumb("troca de estilo")
-                        glassMode = value
-                        getSharedPreferences("tankfree", MODE_PRIVATE)
-                            .edit().putBoolean("liquid_glass", value)
-                            .apply()
-                        animateNextRender = true
-                        render()
-                    }
-                }
-            }
-        glassRow.addView(
-            glassButton("Normal", false),
-            LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
-            ).apply { setMargins(0, 0, dp(5), 0) },
-        )
-        glassRow.addView(
-            glassButton("Liquid glass", true),
-            LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
-            ).apply { setMargins(dp(5), 0, 0, 0) },
-        )
-        column.addView(
-            glassRow,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
