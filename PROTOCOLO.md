@@ -222,3 +222,41 @@ das listas fechadas acima. Qualquer outro tipo, endereço,
 tamanho, slot ou preset fora da faixa é recusado antes de
 chegar ao Bluetooth. Não existe escrita genérica neste código.
 Firmware, reparo e restauração de fábrica ficam fora sempre.
+
+## Modelos de cab e amp, v2.6.0
+
+Investigação de fonte em 26/12/2026, depois da correção dele:
+enviar ao pedal dá, ele usava no app original. Fontes abertas
+estudadas sem copiar código: mefcs-mcp, MIT, testado por USB
+em firmware 098, e openvave, MIT, Bluetooth em firmware 96,
+mais manual e relatos do app original no firmware 96 com
+abas CAB, AMP e Community, Load CAB File to List, Save to
+Device e CAB Level em 50.
+
+Envio de IR implementado com essa prova combinada: mesmo
+quadro Bluetooth já provado no firmware 96, espaço de
+modelos tipo 5, buffer CAB de 4096 bytes em 0x2000, blocos
+de 1015 bytes com ACK exato de cada bloco, carregar na
+cadeia ao vivo em 0xA0000000 com 02 e guardar no slot em
+0xF0000100 mais slot menos um, com 00, slots de 1 a 8.
+Buffer: CAB\0 mais 14 zeros, byte 18 em 01, byte 19 com o
+nível de 0 a 100, amostras mono int24 little endian a
+44,1 kHz desde o offset 20, no máximo 1358, truncamento
+com fade de 64 e aviso, resto em zeros. Estéreo vira mono
+pela média e outra taxa é reamostrada para 44,1 kHz.
+Cancelar para entre blocos, antes de guardar no slot.
+Backup dos 36 presets antes, aviso de sobrescrita nomeando
+arquivo e slot. Não há leitura de volta conhecida do IR
+antigo do slot, então ele não volta pelo Tonka, e a tela
+diz isso antes de enviar.
+
+Amp não envia ainda, com o motivo exato: o firmware 96
+aceita AM2 e AM3, AM4 exige firmware 97 e NAM A2 é caminho
+do firmware 098. O mapa do arquivo AM2 ou AM3, cerca de
+6 KB com cabeçalho de nível e ganho, para o buffer de amp
+de 8192 bytes do espaço 5 não está provado em fonte aberta,
+nem a transformação do cabeçalho. Sem essa prova, escrever
+seria chute e pode deixar o slot mudo. Importar, validar e
+guardar neste aparelho entrou, com compatibilidade honesta
+por formato. Firmware, reparo e restauração de fábrica
+seguem fora sempre.

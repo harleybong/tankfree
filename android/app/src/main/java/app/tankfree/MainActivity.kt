@@ -277,6 +277,36 @@ class MainActivity : Activity() {
     private val reqImport = 41
     private val reqExport = 42
     private val reqBlePerms = 43
+    private val reqImportIr = 44
+    private val reqImportAmp = 45
+    private val reqMicPerm = 46
+
+    // Afinador na barra de baixo, sobre o preset, sem tela
+    // separada. Só escuta com a barra aberta e só pelo
+    // microfone interno do celular.
+    private var tunerOpen = false
+    private var tunerMic: TunerMic? = null
+    private var tunerNote = ""
+    private var tunerFreq = 0.0
+    private var tunerCents = 0.0
+    private var tunerHeard = false
+    private var tunerInTune = false
+    private var tunerString = -1
+    private var tunerError = ""
+    private var tunerViews: TunerViews? = null
+
+    private class TunerViews(
+        val state: TextView,
+        val note: TextView,
+        val detail: TextView,
+        val meter: TunerMeterView,
+        val strings: List<TextView>,
+    )
+
+    // Envio de IR em andamento, com cancelamento entre blocos.
+    @Volatile
+    private var irSendCancelled = false
+    private var irSending = false
     private var pendingExportText: String? = null
     private var pendingExportBytes: ByteArray? = null
     private var pendingExportIsBank = true
@@ -570,8 +600,16 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onPause() {
+        // Fundo, outra aba ou tela desligada: o microfone do
+        // afinador para na hora e só volta ao abrir a barra.
+        stopTunerMic()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         destroying = true
+        stopTunerMic()
         if (::ble.isInitialized) ble.disconnect()
         super.onDestroy()
     }
@@ -613,7 +651,10 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         // Voltar navega dentro do app e só fecha no fim da pilha.
         // Na demonstração, o voltar sai dela antes de tudo.
-        if (demo) {
+        // Com o afinador aberto, o voltar fecha a barra primeiro.
+        if (tunerOpen && tab == "Pedal") {
+            closeTuner()
+        } else if (demo) {
             closeDemo()
         } else if (tabHistory.isNotEmpty()) {
             // História nunca aponta para aba que a barra atual
@@ -653,6 +694,7 @@ class MainActivity : Activity() {
             rawNext
         }
         if (next == tab) return
+        if (next != "Pedal") stopTunerMic()
         tabHistory.add(tab)
         tab = next
         animateNextRender = true
@@ -1286,6 +1328,22 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 ),
             )
+            if (tab == "Pedal") {
+                val bar = tunerBar()
+                tunerBarView = bar
+                frame.addView(
+                    bar,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.BOTTOM,
+                    ).apply {
+                        setMargins(dp(128), 0, dp(28), dp(18))
+                    },
+                )
+            } else {
+                tunerBarView = null
+            }
         } else {
             frame.addView(
                 scroll,
@@ -1297,6 +1355,22 @@ class MainActivity : Activity() {
             val nav = bottomNav()
             floatingNav = nav
             frame.addView(nav)
+            if (tab == "Pedal") {
+                val bar = tunerBar()
+                tunerBarView = bar
+                frame.addView(
+                    bar,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.BOTTOM,
+                    ).apply {
+                        setMargins(dp(16), 0, dp(16), dp(104))
+                    },
+                )
+            } else {
+                tunerBarView = null
+            }
         }
         frame.setOnApplyWindowInsetsListener { v, insets ->
             val top: Int
@@ -1320,11 +1394,17 @@ class MainActivity : Activity() {
                 right = insets.systemWindowInsetRight
             }
             if (wide()) {
+                tunerBarView?.let { bar ->
+                    val lp = bar.layoutParams as FrameLayout.LayoutParams
+                    lp.bottomMargin = bottom + dp(18)
+                    lp.rightMargin = right + dp(28)
+                    bar.layoutParams = lp
+                }
                 column.setPadding(
                     dp(if (focada) 36 else 28),
                     top + dp(20),
                     right + dp(if (focada) 36 else 28),
-                    bottom + dp(28),
+                    bottom + dp(if (tunerOpen && tab == "Pedal") 420 else 28),
                 )
             } else {
                 // Respiro para o fim da rolagem passar da barra
@@ -1336,12 +1416,17 @@ class MainActivity : Activity() {
                     dp(side),
                     top + dp(14),
                     dp(side),
-                    bottom + dp(128),
+                    bottom + dp(if (tunerOpen && tab == "Pedal") 520 else 210),
                 )
                 floatingNav?.let { nav ->
                     val lp = nav.layoutParams as FrameLayout.LayoutParams
                     lp.bottomMargin = bottom + dp(14)
                     nav.layoutParams = lp
+                }
+                tunerBarView?.let { bar ->
+                    val lp = bar.layoutParams as FrameLayout.LayoutParams
+                    lp.bottomMargin = bottom + dp(104)
+                    bar.layoutParams = lp
                 }
             }
             railPadding?.invoke(top, bottom, left)
@@ -1370,6 +1455,7 @@ class MainActivity : Activity() {
 
     private var railPadding: ((Int, Int, Int) -> Unit)? = null
     private var floatingNav: View? = null
+    private var tunerBarView: View? = null
 
     private fun sideRail(): View {
         val rail = LinearLayout(this).apply {
@@ -1676,6 +1762,455 @@ class MainActivity : Activity() {
      * entrando com animação suave. Palco limpo clara e arejada,
      * Focada preta e vermelha contida, OLED só no contorno.
      */
+    /**
+     * Medidor do afinador. Palco limpo usa semicírculo com
+     * agulha, Focada usa trilha horizontal com marcador, como
+     * nas prévias aprovadas. Zona verde no centro, dentro de
+     * 5 cents é afinado.
+     */
+    private inner class TunerMeterView : View(this) {
+        var cents: Double = 0.0
+            set(value) {
+                field = value.coerceIn(-50.0, 50.0)
+                invalidate()
+            }
+        var heard: Boolean = false
+            set(value) {
+                field = value
+                invalidate()
+            }
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        override fun onMeasure(w: Int, h: Int) {
+            val width = MeasureSpec.getSize(w)
+            setMeasuredDimension(
+                width,
+                dp(if (focada) 56 else 118),
+            )
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val green = Color.rgb(46, 160, 67)
+            if (focada) {
+                val cy = height / 2f
+                val left = dp(10).toFloat()
+                val right = width - dp(10).toFloat()
+                val span = right - left
+                paint.style = Paint.Style.FILL
+                paint.color = pal.card2
+                canvas.drawRoundRect(
+                    RectF(left, cy - dp(7), right, cy + dp(7)),
+                    dp(7).toFloat(), dp(7).toFloat(), paint,
+                )
+                val zoneHalf = span * 0.05f
+                paint.color = green
+                canvas.drawRoundRect(
+                    RectF(
+                        width / 2f - zoneHalf, cy - dp(7),
+                        width / 2f + zoneHalf, cy + dp(7),
+                    ),
+                    dp(7).toFloat(), dp(7).toFloat(), paint,
+                )
+                if (heard) {
+                    val x = width / 2f +
+                        (cents / 50.0).toFloat() * (span / 2f)
+                    paint.color =
+                        if (kotlin.math.abs(cents) <= 5.0) green else red
+                    canvas.drawCircle(x, cy, dp(13).toFloat(), paint)
+                    paint.color = Color.WHITE
+                    canvas.drawCircle(x, cy, dp(5).toFloat(), paint)
+                }
+            } else {
+                val cx = width / 2f
+                val cy = height - dp(14).toFloat()
+                val radius = minOf(width / 2f - dp(16), dp(96).toFloat())
+                val arc = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeWidth = dp(10).toFloat()
+                paint.color = pal.card2
+                canvas.drawArc(arc, 180f, 180f, false, paint)
+                paint.color = green
+                canvas.drawArc(arc, 261f, 18f, false, paint)
+                if (heard) {
+                    val angle = Math.toRadians(270.0 + cents / 50.0 * 90.0)
+                    val inner = radius - dp(22)
+                    paint.color =
+                        if (kotlin.math.abs(cents) <= 5.0) green else red
+                    paint.strokeWidth = dp(4).toFloat()
+                    canvas.drawLine(
+                        cx, cy,
+                        cx + (kotlin.math.cos(angle) * inner).toFloat(),
+                        cy + (kotlin.math.sin(angle) * inner).toFloat(),
+                        paint,
+                    )
+                    paint.style = Paint.Style.FILL
+                    canvas.drawCircle(cx, cy, dp(8).toFloat(), paint)
+                }
+            }
+        }
+    }
+
+    private val tunerStringNames = listOf("E", "A", "D", "G", "B", "e")
+
+    /**
+     * Barra do afinador embaixo, sobre o preset. Recolhida
+     * mostra título, microfone do celular e a nota. Expandida
+     * escuta só pelo microfone interno, com X de 48dp, nota,
+     * frequência, cents, medidor e cordas.
+     */
+    private fun tunerBar(): View {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(pal.bar, 24, pal.line)
+            elevation = if (oled) 0f else dp(14).toFloat()
+            setPadding(dp(18), dp(12), dp(18), dp(14))
+        }
+        if (!tunerOpen) {
+            bar.minimumHeight = dp(60)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val titles = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            titles.addView(text("Afinador", 16f, paper, bold = true))
+            titles.addView(
+                text(
+                    "Microfone do celular, toque para abrir",
+                    12.5f, muted,
+                ),
+            )
+            row.addView(
+                titles,
+                LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+                ),
+            )
+            row.addView(
+                text(
+                    tunerNote.ifBlank { "E" },
+                    20f, redSoft, bold = true,
+                ).apply { setPadding(dp(10), 0, dp(10), 0) },
+            )
+            row.addView(text("⌃", 20f, muted, bold = true))
+            bar.addView(row)
+            bar.contentDescription = I18n.tr("Afinador") + ". " +
+                I18n.tr("Microfone do celular, toque para abrir")
+            bar.setOnClickListener { openTuner() }
+            return bar
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(
+            text("Afinador", 17f, paper, bold = true),
+            LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+            ),
+        )
+        head.addView(
+            text("Microfone do celular", 11.5f, redSoft, bold = true)
+                .apply {
+                    background = rounded(pal.card2, 999, pal.line)
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                },
+        )
+        head.addView(
+            text("✕", 16f, paper, bold = true).apply {
+                gravity = Gravity.CENTER
+                contentDescription = I18n.tr("Fechar afinador")
+                background = rounded(pal.card2, 999, pal.line)
+                minWidth = dp(48)
+                minHeight = dp(48)
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                setOnClickListener { closeTuner() }
+            },
+            LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                setMargins(dp(10), 0, 0, 0)
+            },
+        )
+        bar.addView(head)
+        val state = text("", 13f, muted).apply {
+            setPadding(0, dp(8), 0, 0)
+        }
+        bar.addView(state)
+        val note = text("E", if (wide()) 64f else 52f, paper, bold = true)
+            .apply { gravity = Gravity.CENTER }
+        val detail = text("", 15f, muted, bold = true).apply {
+            gravity = Gravity.CENTER
+        }
+        val meter = TunerMeterView()
+        if (focada) {
+            bar.addView(note)
+            bar.addView(detail)
+            bar.addView(
+                meter,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        } else {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val left = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            left.addView(note)
+            left.addView(detail)
+            row.addView(
+                left,
+                LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+                ),
+            )
+            row.addView(
+                meter,
+                LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f,
+                ),
+            )
+            bar.addView(row)
+        }
+        val scale = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        for (label in listOf("-50", "-25", "0", "+25", "+50")) {
+            scale.addView(
+                text(label, 11f, muted).apply {
+                    gravity = Gravity.CENTER
+                },
+                LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+                ),
+            )
+        }
+        bar.addView(scale)
+        val stringsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        val stringViews = mutableListOf<TextView>()
+        for ((index, name) in tunerStringNames.withIndex()) {
+            val cell = text(name, 17f, paper, bold = true).apply {
+                gravity = Gravity.CENTER
+                minHeight = dp(if (wide()) 60 else 52)
+                background = rounded(pal.card2, 16, pal.line)
+                setPadding(dp(6), dp(14), dp(6), dp(14))
+                contentDescription = I18n.tr("Corda $name")
+                setOnClickListener {
+                    // Tocar na corda fixa o alvo, tocar de novo
+                    // volta para a detecção automática, como no
+                    // afinador do Toma.
+                    tunerString =
+                        if (tunerString == index) -1 else index
+                    updateTunerViews()
+                }
+            }
+            stringViews.add(cell)
+            stringsRow.addView(
+                cell,
+                LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+                ).apply { setMargins(dp(3), 0, dp(3), 0) },
+            )
+        }
+        bar.addView(stringsRow)
+        if (tunerError == "sem-permissao") {
+            bar.addView(
+                bigButton("Permitir microfone do celular", primary = true) {
+                    requestMicPermission()
+                },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, dp(12), 0, 0) },
+            )
+        }
+        bar.addView(
+            text(
+                "Nada gravado, nada enviado. O microfone do celular " +
+                    "só escuta enquanto esta barra estiver aberta. " +
+                    "Fone ou pedal Bluetooth nunca é usado como " +
+                    "microfone.",
+                12f, muted,
+            ).apply { setPadding(0, dp(12), 0, 0) },
+        )
+        tunerViews = TunerViews(state, note, detail, meter, stringViews)
+        updateTunerViews()
+        return bar
+    }
+
+    private fun updateTunerViews() {
+        val views = tunerViews ?: return
+        val green = Color.rgb(46, 160, 67)
+        when (tunerError) {
+            "sem-permissao" -> views.state.text = I18n.tr(
+                "Sem permissão do microfone o afinador não escuta. " +
+                    "A permissão vale só com a barra aberta e pode " +
+                    "ser revogada nos ajustes do celular.",
+            )
+            "interno-indisponivel" -> views.state.text = I18n.tr(
+                "O microfone interno do celular está indisponível. " +
+                    "O afinador não captura por fone, pedal " +
+                    "Bluetooth ou USB.",
+            )
+            "leitura-falhou" -> views.state.text = I18n.tr(
+                "A leitura do microfone interno falhou. Feche e " +
+                    "abra o afinador para tentar de novo.",
+            )
+            else -> views.state.text = when {
+                tunerInTune -> I18n.tr("Afinado.")
+                tunerHeard && tunerString >= 0 -> I18n.tr(
+                    "Ouvindo. Toque a corda " +
+                        "${tunerStringNames[tunerString]}.",
+                )
+                tunerHeard -> I18n.tr("Ouvindo.")
+                tunerString >= 0 -> I18n.tr(
+                    "Sem som ainda. Toque a corda " +
+                        "${tunerStringNames[tunerString]} perto do celular.",
+                )
+                else -> I18n.tr(
+                    "Sem som ainda. Toque uma corda perto do celular.",
+                )
+            }
+        }
+        views.note.text = tunerNote.ifBlank { "E" }
+        views.note.setTextColor(if (tunerInTune) green else paper)
+        views.detail.text = if (tunerHeard) {
+            val centsText = if (tunerCents >= 0) {
+                "+${tunerCents.toInt()}"
+            } else {
+                "${tunerCents.toInt()}"
+            }
+            I18n.tr(
+                "$centsText cents · " +
+                    String.format(I18n.locale(), "%.1f", tunerFreq) +
+                    " Hz",
+            )
+        } else {
+            ""
+        }
+        views.meter.cents = tunerCents
+        views.meter.heard = tunerHeard
+        for ((index, cell) in views.strings.withIndex()) {
+            val active = index == tunerString
+            cell.background = rounded(
+                if (active) red else pal.card2, 16,
+                if (active) null else pal.line,
+            )
+            cell.setTextColor(if (active) Color.WHITE else paper)
+        }
+    }
+
+    private fun openTuner() {
+        tunerOpen = true
+        tunerError = ""
+        render()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            startTunerMic()
+        } else {
+            tunerError = "sem-permissao"
+            updateTunerViews()
+            requestMicPermission()
+        }
+    }
+
+    private fun requestMicPermission() {
+        try {
+            requestPermissions(
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                reqMicPerm,
+            )
+        } catch (_: Throwable) {
+            tunerError = "sem-permissao"
+            updateTunerViews()
+        }
+    }
+
+    private fun startTunerMic() {
+        if (!tunerOpen || destroying) return
+        if (tunerMic?.isRunning == true) return
+        val mic = TunerMic(
+            this,
+            onSamples = { samples -> onTunerSamples(samples) },
+            onError = { code ->
+                window.decorView.post {
+                    tunerError = code
+                    tunerHeard = false
+                    tunerInTune = false
+                    updateTunerViews()
+                }
+            },
+        )
+        tunerMic = mic
+        if (mic.start()) {
+            tunerError = ""
+            updateTunerViews()
+        }
+    }
+
+    private fun stopTunerMic() {
+        tunerMic?.stop()
+        tunerMic = null
+        tunerHeard = false
+        tunerInTune = false
+    }
+
+    private fun closeTuner() {
+        stopTunerMic()
+        tunerOpen = false
+        tunerError = ""
+        tunerViews = null
+        render()
+    }
+
+    private fun onTunerSamples(samples: FloatArray) {
+        if (!tunerOpen || destroying) return
+        val request = JSONObject()
+            .put("cmd", "tuner_detect")
+            .put("sample_rate", TunerMic.SAMPLE_RATE)
+            .put("a4", 440.0)
+            .put("tuning_mode", "guitarra-padrao")
+        val array = JSONArray()
+        for (sample in samples) array.put(sample.toDouble())
+        request.put("samples", array)
+        if (tunerString >= 0) {
+            request.put("selected_string", tunerString)
+        }
+        val out = RustCore.command(request)
+        window.decorView.post {
+            if (!tunerOpen || destroying) return@post
+            if (!out.optBoolean("ok") || !out.optBoolean("detected")) {
+                tunerHeard = false
+                tunerInTune = false
+                updateTunerViews()
+                return@post
+            }
+            val reading = out.optJSONObject("reading")
+            if (reading == null) {
+                tunerHeard = false
+                tunerInTune = false
+                updateTunerViews()
+                return@post
+            }
+            tunerHeard = true
+            tunerNote = reading.optString("note", "E")
+            tunerFreq = reading.optDouble("freq_hz", 0.0)
+            tunerCents = reading.optDouble("display_cents", 0.0)
+            tunerInTune = reading.optBoolean("in_tune")
+            updateTunerViews()
+        }
+    }
+
     private fun bottomNav(): View {
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -5015,6 +5550,7 @@ class MainActivity : Activity() {
                 )
             }
         }
+        communitySection(column)
         val libraryActions = LinearLayout(this).apply {
             orientation = if (wide()) {
                 LinearLayout.HORIZONTAL
@@ -5066,6 +5602,637 @@ class MainActivity : Activity() {
             ).apply { setMargins(if (wide()) dp(6) else 0, dp(6), 0, dp(6)) },
         )
         column.addView(libraryActions)
+    }
+
+    /**
+     * Comunidade e arquivos, idêntica à prévia aprovada: abrir a
+     * comunidade oficial no navegador sem guardar senha,
+     * importar IR e amp validando neste aparelho, guardar aqui
+     * e enviar o IR a um slot de cab com aviso de sobrescrita,
+     * backup dos 36 antes, progresso e cancelar. O amp fica
+     * guardado neste aparelho com o motivo exato de ainda não
+     * enviar, sem escrita chutada.
+     */
+    private fun communitySection(column: LinearLayout) {
+        column.addView(
+            text("Comunidade e arquivos", 18f, paper, bold = true)
+                .apply { setPadding(0, dp(20), 0, dp(4)) },
+        )
+        column.addView(
+            text(
+                "Baixe IR e amp na comunidade oficial e importe o " +
+                    "arquivo aqui. O Tonka não guarda sua senha: a " +
+                    "comunidade abre no navegador.",
+                13f, muted,
+            ).apply { setPadding(0, 0, 0, dp(10)) },
+        )
+        val buttons = LinearLayout(this).apply {
+            orientation = if (wide()) {
+                LinearLayout.HORIZONTAL
+            } else {
+                LinearLayout.VERTICAL
+            }
+        }
+        fun addButton(label: String, primary: Boolean, action: () -> Unit) {
+            buttons.addView(
+                bigButton(label, primary = primary) { action() },
+                LinearLayout.LayoutParams(
+                    if (wide()) 0 else ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    if (wide()) 1f else 0f,
+                ).apply {
+                    setMargins(
+                        0, dp(4), if (wide()) dp(8) else 0, dp(4),
+                    )
+                },
+            )
+        }
+        addButton("Abrir comunidade", true) { openCommunity() }
+        addButton("Importar IR (.wav)", false) { pickAsset("ir") }
+        addButton("Importar amp", false) { pickAsset("amp") }
+        column.addView(buttons)
+        column.addView(
+            text("Neste aparelho", 15f, paper, bold = true)
+                .apply { setPadding(0, dp(16), 0, dp(6)) },
+        )
+        val assets = AssetStore(this).list()
+        if (assets.isEmpty()) {
+            column.addView(
+                text(
+                    "Nenhum IR ou amp guardado neste aparelho ainda.",
+                    13f, muted,
+                ).apply { setPadding(0, 0, 0, dp(8)) },
+            )
+        }
+        val grid = GridLayout(this).apply {
+            columnCount = if (wide()) 2 else 1
+        }
+        for (item in assets) {
+            grid.addView(
+                assetCard(item),
+                GridLayout.LayoutParams().apply {
+                    width = 0
+                    height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
+                },
+            )
+        }
+        if (assets.isNotEmpty()) column.addView(grid)
+        column.addView(
+            text("Slot do IR no pedal", 15f, paper, bold = true)
+                .apply { setPadding(0, dp(16), 0, dp(4)) },
+        )
+        column.addView(
+            text(
+                "Oito slots de cab. Enviar sobrescreve o IR que " +
+                    "estiver no slot escolhido. Antes de enviar, o " +
+                    "Tonka guarda backup dos 36 presets e pede " +
+                    "confirmação. Um slot por vez, com cada bloco " +
+                    "confirmado pelo pedal.",
+                13f, muted,
+            ).apply { setPadding(0, 0, 0, dp(8)) },
+        )
+    }
+
+    private fun assetCard(item: JSONObject): View {
+        val kind = item.optString("tipo", "ir")
+        val name = item.optString("nome", "arquivo").take(120)
+        val meta = item.optJSONObject("meta") ?: JSONObject()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(pal.card, 18, pal.line)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        card.addView(
+            text(
+                if (kind == "ir") "IR" else "AMP",
+                11f, redSoft, bold = true, spacing = 0.12f,
+            ),
+        )
+        card.addView(text(name, 15f, paper, bold = true))
+        card.addView(
+            text(assetMetaText(kind, meta), 13f, muted)
+                .apply { setPadding(0, dp(4), 0, 0) },
+        )
+        val warnings = meta.optJSONArray("warnings")
+        if (warnings != null) {
+            for (i in 0 until warnings.length()) {
+                val message = warnings.optJSONObject(i)
+                    ?.optString("message", "") ?: ""
+                if (message.isNotBlank()) {
+                    card.addView(
+                        text(message, 12.5f, subText)
+                            .apply { setPadding(0, dp(4), 0, 0) },
+                    )
+                }
+            }
+        }
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        if (kind == "ir") {
+            actions.addView(smallButton("Enviar ao pedal") {
+                sendIrFlow(item)
+            })
+        } else {
+            actions.addView(smallButton("Enviar ao pedal") {
+                ampSendBlockedDialog(item)
+            })
+        }
+        actions.addView(smallButton("Apagar") {
+            AlertDialog.Builder(this)
+                .setTitle(I18n.tr("Apagar arquivo guardado?"))
+                .setMessage(
+                    I18n.tr(
+                        "\"$name\" sai deste aparelho. O pedal não muda.",
+                    ),
+                )
+                .setPositiveButton(I18n.tr("Apagar")) { _, _ ->
+                    AssetStore(this).remove(item)
+                    render()
+                }
+                .setNegativeButton(I18n.tr("Cancelar"), null)
+                .showSafely()
+        })
+        card.addView(actions)
+        return card
+    }
+
+    private fun assetMetaText(kind: String, meta: JSONObject): String {
+        if (kind == "ir") {
+            val rate = meta.optInt("sample_rate", 0)
+            val rateText = if (rate == 44100) {
+                "44,1 kHz"
+            } else {
+                "$rate Hz"
+            }
+            val channels = meta.optInt("channels", 0)
+            val channelText = when (channels) {
+                1 -> I18n.tr("mono")
+                2 -> I18n.tr("estéreo")
+                else -> I18n.tr("$channels canais")
+            }
+            val frames = meta.optInt("frames", 0)
+            val bits = meta.optInt("bits_per_sample", 0)
+            val base = "$rateText, $bits bits, $channelText, " +
+                I18n.tr("$frames amostras")
+            return if (meta.optBoolean("known_slot_compatible")) {
+                base + "\n" + I18n.tr("Válido para o slot de cab")
+            } else {
+                base + "\n" + I18n.tr(
+                    "Fora do critério conhecido do slot, o envio " +
+                        "converte para 44,1 kHz mono",
+                )
+            }
+        }
+        val model = meta.optString("model_format", "unknown")
+        val compat = when (meta.optString("compatibility", "")) {
+            "compatible_firmware_96" -> I18n.tr(
+                "Formato do firmware 96, guardado neste aparelho",
+            )
+            "requires_firmware_97" -> I18n.tr(
+                "AM4 exige firmware 97. No firmware 96 fica só " +
+                    "neste aparelho",
+            )
+            "firmware_098_path" -> I18n.tr(
+                "NAM é caminho do firmware 098. No firmware 96 " +
+                    "fica só neste aparelho",
+            )
+            else -> I18n.tr(
+                "Formato a confirmar no firmware 96 antes de enviar",
+            )
+        }
+        return I18n.tr("Arquivo guardado neste aparelho") +
+            "\n" + compat + " · " + model.uppercase(Locale.ROOT)
+    }
+
+    private fun openCommunity() {
+        try {
+            startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://community.m-vave.com/"),
+                ),
+            )
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(
+                this,
+                I18n.tr("Nenhum navegador neste aparelho para abrir a comunidade."),
+                Toast.LENGTH_LONG,
+            ).show()
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                I18n.tr("Não consegui abrir a comunidade: ${e.message}"),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
+    private fun pickAsset(kind: String) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        try {
+            startActivityForResult(
+                intent,
+                if (kind == "ir") reqImportIr else reqImportAmp,
+            )
+        } catch (_: Exception) {
+            Toast.makeText(
+                this,
+                I18n.tr("Nenhum seletor de arquivos neste aparelho."),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
+    private fun importAsset(uri: Uri, kind: String) {
+        try {
+            val name = displayName(uri)
+                ?: if (kind == "ir") "ir.wav" else "amp"
+            val limit = 4 * 1024 * 1024
+            val raw = contentResolver.openInputStream(uri)
+                ?.use { input ->
+                    val buffer = ByteArray(limit + 1)
+                    var total = 0
+                    while (total <= limit) {
+                        val read = input.read(
+                            buffer, total, buffer.size - total,
+                        )
+                        if (read < 0) break
+                        total += read
+                    }
+                    if (total > limit) {
+                        throw IllegalStateException(
+                            "arquivo passa do teto de 4 MiB",
+                        )
+                    }
+                    buffer.copyOf(total)
+                }
+                ?: throw IllegalStateException("arquivo vazio")
+            if (raw.isEmpty()) {
+                throw IllegalStateException("arquivo vazio")
+            }
+            val hex = raw.joinToString("") { "%02x".format(it) }
+            val checked = RustCore.command(
+                JSONObject().put("cmd", "validate_asset")
+                    .put("kind", kind)
+                    .put("name", name)
+                    .put("data_hex", hex),
+            )
+            if (!checked.optBoolean("ok")) {
+                throw IllegalStateException(
+                    checked.optString("error", "arquivo inválido"),
+                )
+            }
+            val meta = checked.getJSONObject("asset")
+            val saved = AssetStore(this).save(kind, name, raw, meta)
+                ?: throw IllegalStateException(
+                    "não consegui guardar o arquivo neste aparelho",
+                )
+            addDiagnostic(
+                "Arquivo ${kind.uppercase(Locale.ROOT)} importado " +
+                    "e validado neste aparelho: " +
+                    saved.optString("nome", name),
+            )
+            Toast.makeText(
+                this,
+                I18n.tr(
+                    if (kind == "ir") {
+                        "IR importado, validado e guardado neste aparelho."
+                    } else {
+                        "Amp importado, validado e guardado neste aparelho."
+                    },
+                ),
+                Toast.LENGTH_LONG,
+            ).show()
+            render()
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                I18n.tr("Não consegui importar: ${e.message}"),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
+    private fun displayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null, null, null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(0)?.take(160)
+                } else {
+                    null
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Amp ainda não envia, com o motivo exato: o transporte de
+     * modelo é conhecido, mas o mapa do arquivo AM2 ou AM3 do
+     * firmware 96 para o buffer de amp de 8192 bytes, com
+     * nível e ganho, não está provado em fonte aberta. Escrever
+     * por chute pode deixar o slot mudo, então o arquivo fica
+     * guardado e validado neste aparelho.
+     */
+    private fun ampSendBlockedDialog(item: JSONObject) {
+        val name = item.optString("nome", "amp").take(120)
+        val meta = item.optJSONObject("meta") ?: JSONObject()
+        val model = meta.optString("model_format", "unknown")
+        val message = when (model) {
+            "am4" -> I18n.tr(
+                "\"$name\" é AM4, que exige firmware 97. O pedal " +
+                    "está no firmware 96, então o arquivo fica só " +
+                    "neste aparelho.",
+            )
+            "nam" -> I18n.tr(
+                "\"$name\" é NAM, caminho do firmware 098. O pedal " +
+                    "está no firmware 96, então o arquivo fica só " +
+                    "neste aparelho.",
+            )
+            else -> I18n.tr(
+                "\"$name\" está validado e guardado neste aparelho. " +
+                    "Ainda falta a prova do mapa do arquivo AM2 ou " +
+                    "AM3 do firmware 96 para o buffer de amp do " +
+                    "pedal, com nível e ganho. Sem essa prova o " +
+                    "Tonka não escreve no slot para não deixar o " +
+                    "amp mudo por chute.",
+            )
+        }
+        AlertDialog.Builder(this)
+            .setTitle(I18n.tr("Enviar amp ao pedal"))
+            .setMessage(message)
+            .setPositiveButton(I18n.tr("Entendi"), null)
+            .showSafely()
+    }
+
+    /**
+     * Enviar IR a um slot de cab: escolher slot e nível, aviso
+     * de sobrescrita nomeando arquivo e slot, backup dos 36
+     * antes, progresso com cancelar e erro com motivo. Sem os
+     * 36 lidos o envio não começa, porque o backup é a rede de
+     * segurança dos presets.
+     */
+    private fun sendIrFlow(item: JSONObject) {
+        val name = item.optString("nome", "ir.wav").take(120)
+        if (demo) {
+            Toast.makeText(
+                this,
+                I18n.tr("Demonstração não envia nada ao pedal."),
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        if (!bleReady() || identity.isBlank()) {
+            Toast.makeText(
+                this,
+                I18n.tr(
+                    "Conecte no pedal antes de enviar o IR. O botão " +
+                        "Reconectar fica na tela Pedal.",
+                ),
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        if (fullBank() == null) {
+            Toast.makeText(
+                this,
+                I18n.tr(
+                    "Antes de enviar o Tonka precisa dos 36 presets " +
+                        "lidos para o backup. Reconecte ou releia no " +
+                        "diagnóstico de Ajustes.",
+                ),
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        if (irSending || writingPedal || readingPedal) return
+        val slotLabels = Array(8) { "Slot ${it + 1}" }
+        AlertDialog.Builder(this)
+            .setTitle(I18n.tr("Slot do IR no pedal"))
+            .setItems(
+                slotLabels.map { I18n.tr(it) }.toTypedArray(),
+            ) { _, which ->
+                chooseIrLevel(item, name, which + 1)
+            }
+            .setNegativeButton(I18n.tr("Cancelar"), null)
+            .showSafely()
+    }
+
+    private fun chooseIrLevel(item: JSONObject, name: String, slot: Int) {
+        val levelLabel = text("50", 20f, paper, bold = true).apply {
+            gravity = Gravity.CENTER
+        }
+        val seek = SeekBar(this).apply {
+            max = 100
+            progress = 50
+            contentDescription = I18n.tr("Nível do cab")
+            setOnSeekBarChangeListener(
+                object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(
+                        bar: SeekBar?, value: Int, fromUser: Boolean,
+                    ) {
+                        levelLabel.text = value.toString()
+                    }
+
+                    override fun onStartTrackingTouch(bar: SeekBar?) {}
+                    override fun onStopTrackingTouch(bar: SeekBar?) {}
+                },
+            )
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(14), dp(22), dp(8))
+            addView(
+                text(
+                    "Nível do cab, como no app original. O padrão é 50.",
+                    13f, muted,
+                ),
+            )
+            addView(levelLabel)
+            addView(seek)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(I18n.tr("Nível do cab"))
+            .setView(box)
+            .setPositiveButton(I18n.tr("Continuar")) { _, _ ->
+                confirmSendIr(item, name, slot, seek.progress)
+            }
+            .setNegativeButton(I18n.tr("Cancelar"), null)
+            .showSafely()
+    }
+
+    private fun confirmSendIr(
+        item: JSONObject,
+        name: String,
+        slot: Int,
+        level: Int,
+    ) {
+        AlertDialog.Builder(this)
+            .setTitle(I18n.tr("Sobrescrever o slot $slot?"))
+            .setMessage(
+                I18n.tr(
+                    "O IR atual do slot $slot será substituído por " +
+                        "\"$name\", nível $level. O backup dos 36 " +
+                        "presets é guardado antes. O IR antigo do " +
+                        "slot não tem leitura de volta conhecida, " +
+                        "então ele não volta pelo Tonka.",
+                ),
+            )
+            .setPositiveButton(I18n.tr("Sobrescrever")) { _, _ ->
+                doSendIr(item, name, slot, level)
+            }
+            .setNegativeButton(I18n.tr("Cancelar"), null)
+            .showSafely()
+    }
+
+    private fun doSendIr(
+        item: JSONObject,
+        name: String,
+        slot: Int,
+        level: Int,
+    ) {
+        val bytes = AssetStore(this).bytesOf(item)
+        if (bytes == null) {
+            Toast.makeText(
+                this,
+                I18n.tr("O arquivo guardado sumiu deste aparelho."),
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        val hex = bytes.joinToString("") { "%02x".format(it) }
+        val built = RustCore.command(
+            JSONObject().put("cmd", "ir_upload_frames")
+                .put("name", name)
+                .put("data_hex", hex)
+                .put("slot", slot)
+                .put("level", level),
+        )
+        if (!built.optBoolean("ok")) {
+            Toast.makeText(
+                this,
+                I18n.tr(
+                    "Não consegui preparar o IR: " +
+                        built.optString("error", "arquivo inválido"),
+                ),
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        if (!createBackup("antes de enviar IR ao slot $slot")) {
+            Toast.makeText(
+                this,
+                I18n.tr(
+                    "Não consegui guardar o backup dos 36 presets. " +
+                        "O envio não começou.",
+                ),
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        val framesJson = built.getJSONArray("frames_hex")
+        val frames = List(framesJson.length()) {
+            framesJson.getString(it)
+        }
+        irSendCancelled = false
+        irSending = true
+        val progressText = text(
+            "Enviando bloco 0 de ${frames.size}.",
+            14f, paper,
+        )
+        val progressBar = ProgressBar(
+            this, null, android.R.attr.progressBarStyleHorizontal,
+        ).apply {
+            max = frames.size
+            progress = 0
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(14), dp(22), dp(8))
+            addView(progressText)
+            addView(
+                progressBar,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, dp(12), 0, 0) },
+            )
+            if (built.optBoolean("truncated")) {
+                addView(
+                    text(
+                        "O IR era mais longo que o buffer do pedal " +
+                            "e foi cortado em 1358 amostras, com " +
+                            "fade no fim.",
+                        12.5f, muted,
+                    ).apply { setPadding(0, dp(10), 0, 0) },
+                )
+            }
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(I18n.tr("Enviando IR ao slot $slot"))
+            .setView(box)
+            .setCancelable(false)
+            .setNegativeButton(I18n.tr("Cancelar envio")) { _, _ ->
+                irSendCancelled = true
+            }
+            .showSafely()
+        addDiagnostic("Envio de IR ao slot $slot começou: $name")
+        ble.uploadCabIr(
+            framesHex = frames,
+            slot = slot,
+            cancelled = { irSendCancelled },
+            onProgress = { done, total ->
+                progressBar.progress = done
+                progressText.text = I18n.tr(
+                    "Enviando bloco $done de $total.",
+                )
+            },
+        ) { result ->
+            irSending = false
+            try {
+                dialog?.dismiss()
+            } catch (_: Throwable) {
+            }
+            result.onSuccess {
+                addDiagnostic(
+                    "IR guardado no slot $slot com confirmação do pedal.",
+                )
+                Toast.makeText(
+                    this,
+                    I18n.tr(
+                        "IR guardado no slot $slot. Toque com um " +
+                            "preset que use esse cab para conferir " +
+                            "o som.",
+                    ),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }.onFailure { error ->
+                addDiagnostic("Envio de IR falhou: ${error.message}")
+                AlertDialog.Builder(this)
+                    .setTitle(I18n.tr("O envio do IR não fechou"))
+                    .setMessage(
+                        I18n.tr(
+                            "Motivo: ${error.message}. O backup dos " +
+                                "36 presets continua na biblioteca.",
+                        ),
+                    )
+                    .setPositiveButton(I18n.tr("Entendi"), null)
+                    .showSafely()
+            }
+            render()
+        }
     }
 
     private fun smallButton(label: String, action: () -> Unit): Button =
@@ -6192,6 +7359,18 @@ class MainActivity : Activity() {
             }
             pendingBleAction = null
         }
+        if (requestCode == reqMicPerm) {
+            if (grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            ) {
+                tunerError = ""
+                render()
+                startTunerMic()
+            } else {
+                tunerError = "sem-permissao"
+                render()
+            }
+        }
     }
 
     private fun runFullRead(auto: Boolean) {
@@ -6593,6 +7772,8 @@ class MainActivity : Activity() {
         if (resultCode != RESULT_OK) return
         val uri: Uri = data?.data ?: return
         when (requestCode) {
+            reqImportIr -> importAsset(uri, "ir")
+            reqImportAmp -> importAsset(uri, "amp")
             reqImport -> {
                 try {
                     val raw = contentResolver.openInputStream(uri)

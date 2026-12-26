@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tonka - Prévia comunidade, IR e amp</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:#e8e6e1; color:#26221f; padding:20px 14px 48px; }
+  button { font:inherit; cursor:pointer; min-height:48px; min-width:48px; }
+  button:focus-visible { outline:3px solid #e0232e; outline-offset:2px; }
+  .head,.controls { max-width:980px; margin:0 auto 16px; }
+  .head h1 { font-size:22px; margin:0 0 4px; letter-spacing:-.02em; }
+  .head p { margin:0; font-size:14px; color:#5c564c; line-height:1.5; max-width:74ch; }
+  .controls { background:#f7f5f0; border:1px solid #d8d2c6; border-radius:18px; padding:14px; display:flex; flex-wrap:wrap; gap:14px 22px; }
+  .group { display:flex; flex-direction:column; gap:6px; }
+  .group>span { font-size:11px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:#7a7263; }
+  .seg { display:flex; flex-wrap:wrap; gap:6px; }
+  .seg button { border:1px solid #cfc8b8; background:#fffdf8; color:#33302a; border-radius:999px; padding:10px 16px; font-size:14px; font-weight:600; }
+  .seg button[aria-pressed="true"] { background:#26221f; color:#f7f2e7; border-color:#26221f; }
+  .stage { display:flex; justify-content:center; }
+  .device {
+    --bg:#F4F2EF; --card:#FFFFFF; --line:#E3DED6; --text:#26221F; --muted:#6F6A61; --red:#E0232E; --soft:#FBE9EA; --good:#1e7d46; --goodsoft:#dcf0e2; --warn:#8a5a00; --warnsoft:#f7ead0;
+    width:min(400px,94vw); height:880px; background:var(--bg); color:var(--text);
+    border-radius:40px; border:10px solid #26231f; box-shadow:0 24px 60px rgba(60,45,20,.22);
+    display:flex; flex-direction:column; overflow:hidden; position:relative;
+    transition:width .35s ease,height .35s ease,background .25s ease,color .25s ease;
+  }
+  .device[data-theme="dark"] { --bg:#242220; --card:#2E2C29; --line:#45423D; --text:#F5F2EE; --muted:#C4BEB4; --soft:#3d2326; --good:#4cc983; --goodsoft:#173626; --warn:#e5b95c; --warnsoft:#3a2f16; }
+  .device[data-theme="oled"] { --bg:#000; --card:#050505; --line:#333; --text:#fff; --muted:#D6D6D6; --soft:#2a0d10; --good:#4cc983; --goodsoft:#0c2416; --warn:#e5b95c; --warnsoft:#241c08; }
+  .device[data-device="tablet"] { width:min(860px,96vw); height:1040px; border-radius:34px; }
+  .status { display:flex; justify-content:space-between; padding:12px 22px 2px; font-size:13px; font-weight:600; color:var(--muted); }
+  .appbar { display:flex; align-items:center; gap:10px; padding:8px 18px 6px; }
+  .logo { width:48px; height:48px; border-radius:999px; background:var(--red); color:#fff; display:grid; place-items:center; font-weight:800; font-size:20px; flex:0 0 auto; }
+  .appbar h2 { margin:0; font-size:28px; letter-spacing:-.02em; line-height:1; }
+  .appbar small { color:var(--muted); font-size:13px; }
+  .pill { margin-left:auto; border:1px solid var(--line); background:var(--card); border-radius:999px; padding:8px 12px; font-size:13px; font-weight:600; display:flex; gap:7px; align-items:center; }
+  .pill i { width:9px; height:9px; border-radius:999px; background:var(--good); display:block; }
+  .main { flex:1; overflow-y:auto; padding:10px 18px 128px; display:flex; flex-direction:column; gap:14px; scrollbar-width:none; }
+  .main::-webkit-scrollbar { display:none; }
+  .device[data-device="tablet"] .main { padding:14px 28px 128px; display:grid; grid-template-columns:1fr 1fr; align-content:start; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:20px; padding:18px; }
+  .card h3 { margin:0 0 4px; font-size:19px; letter-spacing:-.01em; overflow-wrap:anywhere; }
+  .card p { margin:0; color:var(--muted); font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
+  .actions { display:grid; gap:10px; margin-top:14px; }
+  .primary,.secondary { border-radius:999px; padding:12px 18px; font-weight:700; font-size:15px; width:100%; }
+  .primary { border:0; background:var(--red); color:#fff; }
+  .secondary { border:1px solid var(--line); background:transparent; color:var(--text); }
+  .file { display:flex; gap:12px; align-items:flex-start; padding:14px 0; border-top:1px solid var(--line); margin-top:14px; }
+  .file:first-of-type { border-top:0; margin-top:6px; }
+  .badge { flex:0 0 auto; font-size:12px; font-weight:800; letter-spacing:.06em; border-radius:10px; padding:7px 9px; background:var(--soft); color:var(--red); }
+  .file b { display:block; font-size:15px; overflow-wrap:anywhere; }
+  .file span { color:var(--muted); font-size:13px; line-height:1.45; display:block; overflow-wrap:anywhere; }
+  .ok { color:var(--good) !important; font-weight:700; }
+  .warn { color:var(--warn) !important; font-weight:700; }
+  .slots { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:12px; }
+  .device[data-device="tablet"] .slots { grid-template-columns:repeat(8,1fr); }
+  .slot { border:1px solid var(--line); background:transparent; color:var(--text); border-radius:14px; padding:10px 4px; font-weight:700; font-size:14px; }
+  .slot[aria-pressed="true"] { background:var(--red); border-color:var(--red); color:#fff; }
+  .note { background:var(--warnsoft); color:var(--text); border-radius:14px; padding:12px 14px; font-size:13.5px; line-height:1.5; margin-top:14px; }
+  .send { margin-top:14px; }
+  .send button { width:100%; border:0; border-radius:999px; padding:13px 18px; font-weight:700; font-size:15px; background:var(--line); color:var(--muted); cursor:not-allowed; }
+  .send p { text-align:center; margin-top:8px; font-size:13px; }
+  .bar { position:absolute; left:18px; right:18px; bottom:18px; background:var(--card); border:1px solid var(--line); border-radius:999px; padding:8px; display:grid; grid-template-columns:repeat(4,1fr); gap:4px; box-shadow:0 14px 34px rgba(0,0,0,.16); }
+  .bar button { border:0; background:transparent; color:var(--muted); border-radius:999px; font-size:13px; font-weight:600; padding:8px 2px; overflow-wrap:anywhere; }
+  .bar button[aria-current="page"] { background:var(--red); color:#fff; }
+  .dialog-wrap { position:absolute; inset:0; background:rgba(20,16,14,.45); display:none; place-items:end center; padding:18px; }
+  .dialog-wrap.open { display:grid; }
+  .dialog { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:24px; padding:20px; width:100%; max-width:520px; position:relative; }
+  .dialog h3 { margin:0 56px 6px 0; font-size:19px; overflow-wrap:anywhere; }
+  .dialog p { margin:0; color:var(--muted); font-size:14px; line-height:1.5; }
+  .x { position:absolute; top:12px; right:12px; width:48px; height:48px; border-radius:999px; border:1px solid var(--line); background:transparent; color:var(--text); font-size:19px; }
+</style>
+</head>
+<body>
+<header class="head">
+  <h1>Tonka, prévia da comunidade, IR e amp</h1>
+  <p>Próxima parte da paridade com o M-EFCS, fase 1: abrir a comunidade no navegador, importar arquivo baixado e validar neste aparelho, sem guardar senha e sem API fechada. Enviar ao pedal é a fase 2 e só entra depois da prova do transporte no firmware 96, por isso o botão de enviar aparece desligado com o motivo, sem fingir que já grava. Nada implementado no app: esta prévia é para aprovar ou pedir outra estrutura.</p>
+</header>
+
+<section class="controls" aria-label="Controles da prévia">
+  <div class="group"><span>Aparelho</span><div class="seg" id="ctl-device">
+    <button aria-pressed="true" data-v="phone">Celular</button><button aria-pressed="false" data-v="tablet">Tablet</button></div></div>
+  <div class="group"><span>Tema</span><div class="seg" id="ctl-theme">
+    <button aria-pressed="true" data-v="light">Claro</button><button aria-pressed="false" data-v="dark">Escuro</button><button aria-pressed="false" data-v="oled">OLED</button></div></div>
+  <div class="group"><span>Idioma</span><div class="seg" id="ctl-lang">
+    <button aria-pressed="true" data-v="pt">Português</button><button aria-pressed="false" data-v="en">English</button><button aria-pressed="false" data-v="es">Español</button></div></div>
+  <div class="group"><span>Diálogo</span><div class="seg"><button id="open-dialog">Ver aviso de sobrescrita</button></div></div>
+</section>
+
+<div class="stage">
+  <div class="device" id="device" data-device="phone" data-theme="light">
+    <div class="status"><span>14:07</span><span>Tank-G v2</span></div>
+    <div class="appbar">
+      <div class="logo" aria-hidden="true">T</div>
+      <div><h2>Tonka</h2><small data-i18n="subtitle">Editor do Tank-G v2</small></div>
+      <div class="pill"><i></i><span data-i18n="connected">Conectado</span></div>
+    </div>
+    <main class="main">
+      <section class="card">
+        <h3 data-i18n="communityTitle">Comunidade e arquivos</h3>
+        <p data-i18n="communityText">Baixe IR e amp na comunidade oficial e importe o arquivo aqui. O Tonka não guarda sua senha: a comunidade abre no navegador.</p>
+        <div class="actions">
+          <button class="primary" data-i18n="openCommunity">Abrir comunidade</button>
+          <button class="secondary" data-i18n="importIr">Importar IR (.wav)</button>
+          <button class="secondary" data-i18n="importAmp">Importar amp</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3 data-i18n="localTitle">Neste aparelho</h3>
+        <div class="file">
+          <span class="badge">IR</span>
+          <div><b>cab-4x12-exemplo.wav</b>
+          <span data-i18n="irMeta">44,1 kHz, 24 bits, mono, 1024 amostras</span>
+          <span class="ok" data-i18n="irOk">Válido para o slot de cab</span></div>
+        </div>
+        <div class="file">
+          <span class="badge">AMP</span>
+          <div><b>amp-exemplo</b>
+          <span data-i18n="ampMeta">Arquivo guardado neste aparelho</span>
+          <span class="warn" data-i18n="ampWarn">Formato a confirmar no firmware 96 antes de enviar</span></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3 data-i18n="slotTitle">Slot do IR no pedal</h3>
+        <p data-i18n="slotText">Oito slots de cab. Enviar sobrescreve o IR que estiver no slot escolhido.</p>
+        <div class="slots" id="slots"></div>
+        <div class="note" data-i18n="backupNote">Antes de enviar, o Tonka guarda backup dos 36 presets e pede confirmação. Um slot por vez, com conferência depois.</div>
+        <div class="send">
+          <button disabled data-i18n="send">Enviar ao pedal</button>
+          <p data-i18n="sendWhy">Disponível depois da prova do transporte no firmware 96.</p>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bar" aria-label="Abas">
+      <button data-i18n="tabPedal">Pedal</button>
+      <button data-i18n="tabPresets">Presets</button>
+      <button aria-current="page" data-i18n="tabLibrary">Biblioteca</button>
+      <button data-i18n="tabSettings">Ajustes</button>
+    </nav>
+
+    <div class="dialog-wrap" id="dialog-wrap">
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+        <button class="x" id="close-dialog" aria-label="Fechar">×</button>
+        <h3 id="dialog-title" data-i18n="dialogTitle">Sobrescrever o slot 3?</h3>
+        <p data-i18n="dialogText">O IR atual do slot 3 será substituído por cab-4x12-exemplo.wav. O backup dos 36 presets é guardado antes e a gravação é conferida depois.</p>
+        <div class="actions">
+          <button class="primary" data-i18n="dialogConfirm">Sobrescrever</button>
+          <button class="secondary" id="cancel-dialog" data-i18n="cancel">Cancelar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const texts = {
+    pt: { subtitle:"Editor do Tank-G v2", connected:"Conectado", communityTitle:"Comunidade e arquivos",
+      communityText:"Baixe IR e amp na comunidade oficial e importe o arquivo aqui. O Tonka não guarda sua senha: a comunidade abre no navegador.",
+      openCommunity:"Abrir comunidade", importIr:"Importar IR (.wav)", importAmp:"Importar amp", localTitle:"Neste aparelho",
+      irMeta:"44,1 kHz, 24 bits, mono, 1024 amostras", irOk:"Válido para o slot de cab", ampMeta:"Arquivo guardado neste aparelho",
+      ampWarn:"Formato a confirmar no firmware 96 antes de enviar", slotTitle:"Slot do IR no pedal",
+      slotText:"Oito slots de cab. Enviar sobrescreve o IR que estiver no slot escolhido.",
+      backupNote:"Antes de enviar, o Tonka guarda backup dos 36 presets e pede confirmação. Um slot por vez, com conferência depois.",
+      send:"Enviar ao pedal", sendWhy:"Disponível depois da prova do transporte no firmware 96.",
+      tabPedal:"Pedal", tabPresets:"Presets", tabLibrary:"Biblioteca", tabSettings:"Ajustes",
+      dialogTitle:"Sobrescrever o slot 3?", dialogText:"O IR atual do slot 3 será substituído por cab-4x12-exemplo.wav. O backup dos 36 presets é guardado antes e a gravação é conferida depois.",
+      dialogConfirm:"Sobrescrever", cancel:"Cancelar", close:"Fechar" },
+    en: { subtitle:"Tank-G v2 editor", connected:"Connected", communityTitle:"Community and files",
+      communityText:"Download IR and amp files from the official community and import the file here. Tonka does not store your password: the community opens in the browser.",
+      openCommunity:"Open community", importIr:"Import IR (.wav)", importAmp:"Import amp", localTitle:"On this device",
+      irMeta:"44.1 kHz, 24-bit, mono, 1024 samples", irOk:"Valid for the cab slot", ampMeta:"File stored on this device",
+      ampWarn:"Format to confirm on firmware 96 before sending", slotTitle:"IR slot on the pedal",
+      slotText:"Eight cab slots. Sending overwrites the IR currently in the chosen slot.",
+      backupNote:"Before sending, Tonka saves a backup of the 36 presets and asks for confirmation. One slot at a time, checked afterwards.",
+      send:"Send to pedal", sendWhy:"Available after the transport is proven on firmware 96.",
+      tabPedal:"Pedal", tabPresets:"Presets", tabLibrary:"Library", tabSettings:"Settings",
+      dialogTitle:"Overwrite slot 3?", dialogText:"The current IR in slot 3 will be replaced by cab-4x12-exemplo.wav. The backup of the 36 presets is saved first and the write is checked afterwards.",
+      dialogConfirm:"Overwrite", cancel:"Cancel", close:"Close" },
+    es: { subtitle:"Editor del Tank-G v2", connected:"Conectado", communityTitle:"Comunidad y archivos",
+      communityText:"Descarga IR y amp en la comunidad oficial e importa el archivo aquí. Tonka no guarda tu contraseña: la comunidad se abre en el navegador.",
+      openCommunity:"Abrir comunidad", importIr:"Importar IR (.wav)", importAmp:"Importar amp", localTitle:"En este dispositivo",
+      irMeta:"44,1 kHz, 24 bits, mono, 1024 muestras", irOk:"Válido para el slot de cab", ampMeta:"Archivo guardado en este dispositivo",
+      ampWarn:"Formato a confirmar en el firmware 96 antes de enviar", slotTitle:"Slot del IR en el pedal",
+      slotText:"Ocho slots de cab. Enviar sobrescribe el IR que esté en el slot elegido.",
+      backupNote:"Antes de enviar, Tonka guarda una copia de los 36 presets y pide confirmación. Un slot por vez, con verificación después.",
+      send:"Enviar al pedal", sendWhy:"Disponible después de probar el transporte en el firmware 96.",
+      tabPedal:"Pedal", tabPresets:"Presets", tabLibrary:"Biblioteca", tabSettings:"Ajustes",
+      dialogTitle:"¿Sobrescribir el slot 3?", dialogText:"El IR actual del slot 3 será reemplazado por cab-4x12-exemplo.wav. La copia de los 36 presets se guarda antes y la escritura se verifica después.",
+      dialogConfirm:"Sobrescribir", cancel:"Cancelar", close:"Cerrar" }
+  };
+  const device = document.getElementById('device');
+  function seg(id, fn) {
+    const el = document.getElementById(id);
+    el.addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      [...el.querySelectorAll('button')].forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      fn(b.dataset.v);
+    });
+  }
+  seg('ctl-device', v => device.dataset.device = v);
+  seg('ctl-theme', v => device.dataset.theme = v);
+  seg('ctl-lang', v => {
+    document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = texts[v][el.dataset.i18n]; });
+    document.getElementById('close-dialog').setAttribute('aria-label', texts[v].close);
+  });
+  const slots = document.getElementById('slots');
+  for (let i = 1; i <= 8; i++) {
+    const b = document.createElement('button');
+    b.className = 'slot'; b.textContent = i; b.setAttribute('aria-pressed', String(i === 3));
+    b.addEventListener('click', () => [...slots.children].forEach(x => x.setAttribute('aria-pressed', String(x === b))));
+    slots.appendChild(b);
+  }
+  const wrap = document.getElementById('dialog-wrap');
+  document.getElementById('open-dialog').addEventListener('click', () => wrap.classList.add('open'));
+  document.getElementById('close-dialog').addEventListener('click', () => wrap.classList.remove('open'));
+  document.getElementById('cancel-dialog').addEventListener('click', () => wrap.classList.remove('open'));
+</script>
+</body>
+</html>

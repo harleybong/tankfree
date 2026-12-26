@@ -98,10 +98,30 @@ abertura seguinte dá para copiar o diagnóstico da queda ou
 limpar, também pelo diagnóstico dos Ajustes. Firmware,
 reparo e restauração de fábrica ficam fora sempre.
 
+O afinador mora na barra de baixo, sobre o preset, nas duas
+interfaces: nota, frequência, cents, medidor e cordas
+E A D G B e, com o mesmo algoritmo do Toma. Ele escuta só pelo
+microfone interno do celular, nunca por fone, pedal Bluetooth
+ou USB, e se o microfone interno estiver indisponível mostra o
+erro sem capturar. A permissão é pedida só ao abrir a barra,
+nada é gravado e nada é enviado.
+
+Na Biblioteca, Comunidade e arquivos abre a comunidade oficial
+no navegador, sem guardar senha, e importa IR .wav e amp
+validando formato, tamanho, taxa, duração e canais neste
+aparelho. Enviar IR a um dos oito slots de cab pede slot e
+nível, avisa a sobrescrita nomeando arquivo e slot, guarda
+backup dos 36 presets antes e envia em blocos com cada bloco
+confirmado pelo pedal, com progresso e cancelar. O amp ainda
+não envia: falta a prova do mapa do arquivo AM2 ou AM3 do
+firmware 96 para o buffer de amp do pedal, e a tela diz esse
+motivo. AM4 exige firmware 97 e NAM é caminho do firmware 098.
+
 Sem conta, sem nuvem e sem rastreador. A rede só é usada na
 verificação de atualização pelo GitHub, que baixa o APK e abre o
-instalador do sistema, e ao abrir o Ko-fi pelo botão nos Ajustes,
-se você tocar nele.
+instalador do sistema, ao abrir a comunidade pelo botão na
+Biblioteca e ao abrir o Ko-fi pelo botão nos Ajustes, se você
+tocar neles.
 
 ## Apoie o projeto
 
@@ -140,7 +160,7 @@ APK sem Gradle, padrão usado neste ambiente:
 
 ```sh
 ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-  ./scripts/build-apk-manual.sh 2.5.4 22
+  ./scripts/build-apk-manual.sh 2.6.0 23
 ```
 
 A chave de assinatura fica fora do repositório, em `.tools/` no

@@ -16,6 +16,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+pub mod assets;
+pub mod tuner;
+
 pub const PRESET_LEN: usize = 21;
 pub const PRESET_COUNT: usize = 36;
 pub const BANK_LEN: usize = 2 + PRESET_LEN * PRESET_COUNT; // 758
@@ -557,13 +560,23 @@ pub fn to_hex(bytes: &[u8]) -> String {
 }
 
 pub fn from_hex(s: &str) -> Result<Vec<u8>, String> {
-    let clean: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    let clean: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if !clean.len().is_multiple_of(2) {
         return Err("hex com tamanho ímpar".into());
     }
-    (0..clean.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&clean[i..i + 2], 16).map_err(|_| "hex inválido".to_string()))
+    clean
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| {
+            let hi = (pair[0] as char)
+                .to_digit(16)
+                .ok_or_else(|| "hex inválido".to_string())?;
+            let lo = (pair[1] as char)
+                .to_digit(16)
+                .ok_or_else(|| "hex inválido".to_string())?;
+            Ok((hi * 16 + lo) as u8)
+        })
         .collect()
 }
 
@@ -603,6 +616,285 @@ fn bytes_arg(v: &Value, key: &str) -> Result<Vec<u8>, String> {
                 .ok_or_else(|| format!("byte inválido em {key}"))
         })
         .collect()
+}
+
+/// Teto de amostras por janela do afinador. A janela ideal
+/// é perto de 8192 a 44,1 kHz; o teto só barra entrada
+/// desproporcional vinda da fronteira JSON.
+const TUNER_MAX_SAMPLES: usize = 65_536;
+
+/// Comando tuner_detect: samples é array de números f32,
+/// sample_rate em Hz, a4 a referência do Lá, tuning_mode
+/// "cromatico" ou um identificador de afinação e
+/// selected_string null para automática ou 0 a 5 da corda
+/// grave para a aguda. Silêncio, ruído e janela curta voltam
+/// detected false, nunca uma nota inventada.
+fn tuner_detect_command(v: &Value) -> Result<Value, String> {
+    let raw = v
+        .get("samples")
+        .and_then(|s| s.as_array())
+        .ok_or("faltou samples, array de amostras do microfone")?;
+    if raw.len() > TUNER_MAX_SAMPLES {
+        return Err(format!(
+            "samples passa do teto de {TUNER_MAX_SAMPLES} amostras: {}",
+            raw.len()
+        ));
+    }
+    let mut samples = Vec::with_capacity(raw.len());
+    for item in raw {
+        let value = item
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .ok_or("amostra do afinador precisa ser número finito")? as f32;
+        if !value.is_finite() {
+            return Err("amostra do afinador fora da faixa de f32".into());
+        }
+        samples.push(value);
+    }
+    let sample_rate = match v.get("sample_rate") {
+        None | Some(Value::Null) => 44_100,
+        Some(value) => value
+            .as_u64()
+            .filter(|rate| (8_000..=192_000).contains(rate))
+            .ok_or("sample_rate precisa ser inteiro de 8000 a 192000")?
+            as u32,
+    };
+    let a4 = match v.get("a4") {
+        None | Some(Value::Null) => tuner::TUNER_A4_DEFAULT,
+        Some(value) => tuner::effective_a4(
+            value
+                .as_f64()
+                .ok_or("a4 precisa ser número, por exemplo 440")? as f32,
+        ),
+    };
+    let tuning_mode = match v.get("tuning_mode") {
+        None | Some(Value::Null) => "cromatico",
+        Some(value) => value.as_str().ok_or("tuning_mode precisa ser texto")?,
+    };
+    let tuning = match tuning_mode {
+        "cromatico" | "chromatic" => None,
+        id => {
+            Some(tuner::tuning_by_id(id).ok_or_else(|| format!("tuning_mode desconhecido: {id}"))?)
+        }
+    };
+    let selected = match v.get("selected_string") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_u64()
+                .filter(|index| *index <= 5)
+                .ok_or("selected_string precisa ser null ou inteiro de 0 a 5")?
+                as usize,
+        ),
+    };
+    if tuning.is_none() && selected.is_some() {
+        return Err("selected_string exige um tuning_mode de afinação, não o cromático".into());
+    }
+
+    let Some(reading) = tuner::detect_pitch(&samples, sample_rate, a4) else {
+        return Ok(json!({
+            "ok": true,
+            "detected": false,
+            "sample_rate": sample_rate,
+            "a4": a4,
+            "tuning_mode": tuning_mode,
+            "reading": null,
+        }));
+    };
+    let (note, octave) = tuner::note_name(reading.midi);
+    let target = tuning.map(|tuning| {
+        let assessed = tuner::assess_tuning(tuning, reading.freq_hz, selected, a4);
+        json!({
+            "string_index": assessed.string_index,
+            "string_number": 6 - assessed.string_index,
+            "selected": selected.is_some(),
+            "target_midi": assessed.target_midi,
+            "target_label": assessed.target_label,
+            "target_freq_hz": tuner::midi_freq(assessed.target_midi, a4),
+            "cents": assessed.cents,
+            "in_tune": assessed.in_tune(),
+        })
+    });
+    let display_cents = target
+        .as_ref()
+        .and_then(|t| t.get("cents"))
+        .and_then(|c| c.as_f64())
+        .unwrap_or(reading.cents as f64);
+    Ok(json!({
+        "ok": true,
+        "detected": true,
+        "sample_rate": sample_rate,
+        "a4": a4,
+        "tuning_mode": tuning_mode,
+        "reading": {
+            "freq_hz": reading.freq_hz,
+            "midi": reading.midi,
+            "note": note,
+            "octave": octave,
+            "note_label": format!("{note}{octave}"),
+            "cents": reading.cents,
+            "display_cents": display_cents,
+            "in_tune": display_cents.abs() <= 5.0,
+            "confidence": reading.confidence,
+            "rms_db": reading.rms_db,
+            "target": target,
+        },
+    }))
+}
+
+/// Comando validate_asset: kind "ir" ou "amp", name o nome
+/// do arquivo e data_hex o conteúdo em hex, com teto de
+/// 4 MiB conferido antes de decodificar. Estrutura inválida
+/// é erro ok false; válido volta metadados e avisos, sem
+/// afirmar aceitação pelo pedal.
+/// Conteúdo de arquivo em hex com teto de 4 MiB conferido
+/// antes de decodificar.
+fn data_hex_arg(v: &Value) -> Result<Vec<u8>, String> {
+    let data_hex = v
+        .get("data_hex")
+        .and_then(|d| d.as_str())
+        .ok_or("faltou data_hex, o conteúdo do arquivo em hex")?;
+    let hex_chars = data_hex
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .count();
+    if hex_chars > assets::MAX_ASSET_BYTES * 2 {
+        return Err(format!(
+            "arquivo passa do teto de 4 MiB: {} bytes em hex",
+            hex_chars / 2
+        ));
+    }
+    from_hex(data_hex)
+}
+
+fn validate_asset_command(v: &Value) -> Result<Value, String> {
+    let kind = v
+        .get("kind")
+        .and_then(|k| k.as_str())
+        .ok_or("faltou kind, ir ou amp")?;
+    let name = v
+        .get("name")
+        .and_then(|n| n.as_str())
+        .ok_or("faltou name, o nome do arquivo")?;
+    let data = data_hex_arg(v)?;
+    let asset = assets::validate_asset(kind, name, &data)?;
+    Ok(json!({"ok": true, "valid": true, "asset": asset}))
+}
+
+/// Comando build_ir_cab_buffer: name e data_hex do WAV de
+/// IR, level opcional de 0 a 100 com padrão 50. Devolve o
+/// buffer CAB de 4096 bytes em hex, com samples, truncated
+/// e sourceRate da fonte.
+fn build_ir_cab_buffer_command(v: &Value) -> Result<Value, String> {
+    let name = v
+        .get("name")
+        .and_then(|n| n.as_str())
+        .ok_or("faltou name, o nome do arquivo")?;
+    let level = match v.get("level") {
+        None | Some(Value::Null) => assets::CAB_DEFAULT_LEVEL,
+        Some(value) => value
+            .as_u64()
+            .filter(|level| *level <= 100)
+            .ok_or("level precisa ser inteiro de 0 a 100")? as u8,
+    };
+    let data = data_hex_arg(v)?;
+    let cab = assets::build_ir_cab_buffer(name, &data, level)?;
+    Ok(json!({
+        "ok": true,
+        "buffer_hex": to_hex(&cab.buffer),
+        "buffer_bytes": cab.buffer.len(),
+        "samples": cab.samples,
+        "truncated": cab.truncated,
+        "sourceRate": cab.source_rate,
+        "source_rate": cab.source_rate,
+        "target_rate": assets::CAB_TARGET_SAMPLE_RATE,
+        "source_frames": cab.source_frames,
+        "source_channels": cab.source_channels,
+        "level": cab.level,
+        "warnings": serde_json::to_value(&cab.warnings).map_err(|e| e.to_string())?,
+    }))
+}
+
+/// Escrita no espaço de modelos, tipo 5, mesmo enquadramento
+/// das escritas de preset: tipo, endereço, comprimento de 3
+/// bytes e dados, com a mesma soma de conferência. Só os
+/// endereços fechados do envio de IR entram aqui.
+fn frame_write_model(addr: u32, data: &[u8]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(8 + data.len());
+    body.push(5);
+    body.extend_from_slice(&addr.to_le_bytes());
+    body.extend_from_slice(&(data.len() as u32).to_le_bytes()[..3]);
+    body.extend_from_slice(data);
+    frame(CMD_WRITE, &body)
+}
+
+/// Quadros do envio de IR a um slot de cab, na sequência da
+/// fonte aberta mefcs-mcp, firmware 098 por USB, com o mesmo
+/// quadro Bluetooth provado no firmware 96 e o envio que o
+/// app original fazia neste pedal: buffer CAB de 4096 bytes
+/// em 0x2000 do espaço 5, em blocos de 1015 bytes com ACK de
+/// cada bloco, carregar na cadeia ao vivo em 0xA0000000 com
+/// 02 e guardar no slot em 0xF0000100 mais slot menos um,
+/// com 00. Slot de 1 a 8, nível de 0 a 100. Nenhum outro
+/// endereço de modelo é montado aqui: amp fica fora até a
+/// prova do mapa AM2 ou AM3 do firmware 96.
+fn ir_upload_frames(
+    name: &str,
+    data: &[u8],
+    slot: u32,
+    level: u8,
+) -> Result<(Vec<Vec<u8>>, assets::IrCabBuffer), String> {
+    if !(1..=8).contains(&slot) {
+        return Err(format!("slot de cab fora de 1 a 8: {slot}"));
+    }
+    let cab = assets::build_ir_cab_buffer(name, data, level)?;
+    let mut frames = Vec::new();
+    let mut offset = 0usize;
+    while offset < cab.buffer.len() {
+        let end = (offset + 1015).min(cab.buffer.len());
+        frames.push(frame_write_model(
+            0x2000 + offset as u32,
+            &cab.buffer[offset..end],
+        ));
+        offset = end;
+    }
+    frames.push(frame_write_model(0xA000_0000, &[2]));
+    frames.push(frame_write_model(0xF000_0100 + (slot - 1), &[0]));
+    Ok((frames, cab))
+}
+
+/// Comando ir_upload_frames: name, data_hex, slot de 1 a 8 e
+/// level opcional. Devolve os quadros em hex na ordem do
+/// envio, com samples e truncated do buffer CAB.
+fn ir_upload_frames_command(v: &Value) -> Result<Value, String> {
+    let name = v
+        .get("name")
+        .and_then(|n| n.as_str())
+        .ok_or("faltou name, o nome do arquivo")?;
+    let slot = v
+        .get("slot")
+        .and_then(|s| s.as_u64())
+        .filter(|slot| (1..=8).contains(slot))
+        .ok_or("slot precisa ser inteiro de 1 a 8")? as u32;
+    let level = match v.get("level") {
+        None | Some(Value::Null) => assets::CAB_DEFAULT_LEVEL,
+        Some(value) => value
+            .as_u64()
+            .filter(|level| *level <= 100)
+            .ok_or("level precisa ser inteiro de 0 a 100")? as u8,
+    };
+    let data = data_hex_arg(v)?;
+    let (frames, cab) = ir_upload_frames(name, &data, slot, level)?;
+    Ok(json!({
+        "ok": true,
+        "frames_hex": frames.iter().map(|f| to_hex(f)).collect::<Vec<_>>(),
+        "slot": slot,
+        "level": level,
+        "samples": cab.samples,
+        "truncated": cab.truncated,
+        "source_rate": cab.source_rate,
+        "warnings": serde_json::to_value(&cab.warnings).map_err(|e| e.to_string())?,
+    }))
 }
 
 /// Fronteira com o Kotlin: comando JSON entra, resposta JSON sai.
@@ -703,6 +995,10 @@ pub fn command(input: &str) -> String {
                 let list: Vec<Value> = presets.iter().map(preset_json).collect();
                 Ok(json!({"ok": true, "presets": list}))
             }
+            "tuner_detect" => tuner_detect_command(&v),
+            "validate_asset" => validate_asset_command(&v),
+            "build_ir_cab_buffer" => build_ir_cab_buffer_command(&v),
+            "ir_upload_frames" => ir_upload_frames_command(&v),
             _ => Err(format!("comando desconhecido: {cmd}")),
         }
     })();
@@ -969,5 +1265,248 @@ mod tests {
         assert!(out.contains("0059230800000400000010150000d6"), "{out}");
         let out = command(r#"{"cmd":"frame_read","tipo":4,"addr":4026531840,"len":0}"#);
         assert!(out.contains("\"ok\":false"), "{out}");
+    }
+
+    fn tone_samples(freq: f32) -> Vec<f32> {
+        let sr = 44_100.0f32;
+        (0..11_025)
+            .map(|i| {
+                let t = i as f32 / sr;
+                0.3 * (-t * 2.0).exp()
+                    * ((2.0 * std::f32::consts::PI * freq * t).sin()
+                        + 0.6 * (2.0 * std::f32::consts::PI * freq * 2.0 * t).sin())
+            })
+            .collect()
+    }
+
+    fn run_json(input: Value) -> Value {
+        serde_json::from_str(&command(&input.to_string())).expect("resposta JSON")
+    }
+
+    #[test]
+    fn comando_tuner_detect_cromatico_e_por_corda() {
+        let out = run_json(json!({
+            "cmd": "tuner_detect",
+            "samples": tone_samples(110.0),
+            "sample_rate": 44_100,
+            "a4": 440.0,
+            "tuning_mode": "cromatico",
+            "selected_string": null,
+        }));
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["detected"], true);
+        assert_eq!(out["reading"]["note_label"], "A2");
+        assert_eq!(out["reading"]["target"], Value::Null);
+        assert!(out["reading"]["cents"].as_f64().unwrap().abs() < 6.0);
+        assert_eq!(out["reading"]["in_tune"], true);
+
+        // Corda escolhida: cents é contra o alvo, com número
+        // da corda do jeito que a pessoa conta, 6 a 1.
+        let out = run_json(json!({
+            "cmd": "tuner_detect",
+            "samples": tone_samples(110.0),
+            "sample_rate": 44_100,
+            "a4": 440.0,
+            "tuning_mode": "violao-padrao",
+            "selected_string": 1,
+        }));
+        assert_eq!(out["reading"]["target"]["target_label"], "A2");
+        assert_eq!(out["reading"]["target"]["string_index"], 1);
+        assert_eq!(out["reading"]["target"]["string_number"], 5);
+        assert_eq!(out["reading"]["target"]["selected"], true);
+        assert!(out["reading"]["display_cents"].as_f64().unwrap().abs() < 6.0);
+
+        // Automática em Drop D acha a sexta corda sozinha.
+        let out = run_json(json!({
+            "cmd": "tuner_detect",
+            "samples": tone_samples(73.42),
+            "tuning_mode": "drop-d",
+            "selected_string": null,
+        }));
+        assert_eq!(out["reading"]["target"]["string_index"], 0);
+        assert_eq!(out["reading"]["target"]["target_label"], "D2");
+        assert_eq!(out["reading"]["target"]["selected"], false);
+    }
+
+    #[test]
+    fn comando_tuner_detect_silencio_e_entrada_invalida() {
+        let out = run_json(json!({
+            "cmd": "tuner_detect",
+            "samples": vec![0.0f32; 8_192],
+            "sample_rate": 44_100,
+        }));
+        assert_eq!(out["ok"], true);
+        assert_eq!(out["detected"], false);
+        assert_eq!(out["reading"], Value::Null);
+        assert_eq!(out["tuning_mode"], "cromatico");
+        assert_eq!(out["a4"], 440.0);
+
+        for input in [
+            json!({"cmd": "tuner_detect", "samples": tone_samples(110.0),
+                   "tuning_mode": "inexistente"}),
+            json!({"cmd": "tuner_detect", "samples": tone_samples(110.0),
+                   "tuning_mode": "cromatico", "selected_string": 1}),
+            json!({"cmd": "tuner_detect", "samples": tone_samples(110.0),
+                   "tuning_mode": "drop-d", "selected_string": 6}),
+            json!({"cmd": "tuner_detect", "samples": ["alto"]}),
+            json!({"cmd": "tuner_detect"}),
+        ] {
+            let out = run_json(input);
+            assert_eq!(out["ok"], false, "{out}");
+        }
+    }
+
+    fn wav_pcm16_mono(frames: usize) -> Vec<u8> {
+        let mut fmt = Vec::new();
+        fmt.extend_from_slice(&1u16.to_le_bytes());
+        fmt.extend_from_slice(&1u16.to_le_bytes());
+        fmt.extend_from_slice(&44_100u32.to_le_bytes());
+        fmt.extend_from_slice(&88_200u32.to_le_bytes());
+        fmt.extend_from_slice(&2u16.to_le_bytes());
+        fmt.extend_from_slice(&16u16.to_le_bytes());
+        let mut body = Vec::new();
+        body.extend_from_slice(b"WAVE");
+        body.extend_from_slice(b"fmt ");
+        body.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
+        body.extend_from_slice(&fmt);
+        body.extend_from_slice(b"data");
+        body.extend_from_slice(&((frames * 2) as u32).to_le_bytes());
+        for frame in 0..frames {
+            let v: i16 = if frame % 2 == 0 { 16_384 } else { -16_384 };
+            body.extend_from_slice(&v.to_le_bytes());
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(&body);
+        out
+    }
+
+    #[test]
+    fn comando_validate_asset_ir_amp_e_teto() {
+        let out = run_json(json!({
+            "cmd": "validate_asset",
+            "kind": "ir",
+            "name": "cab.wav",
+            "data_hex": to_hex(&wav_pcm16_mono(1_024)),
+        }));
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["valid"], true);
+        assert_eq!(out["asset"]["frames"], 1_024);
+        assert_eq!(out["asset"]["known_slot_compatible"], true);
+        assert_eq!(out["asset"]["pedal_acceptance_confirmed"], false);
+
+        let nam = format!(
+            r#"{{"version":"0.5.2","metadata":{{"name":"Teste","notes":"{}"}},"architecture":"LSTM","config":{{}},"weights":[0.1]}}"#,
+            "x".repeat(160)
+        );
+        let out = run_json(json!({
+            "cmd": "validate_asset",
+            "kind": "amp",
+            "name": "modelo.nam",
+            "data_hex": to_hex(nam.as_bytes()),
+        }));
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["asset"]["format"], "nam_json");
+        assert_eq!(out["asset"]["architecture"], "LSTM");
+        assert_eq!(out["asset"]["model_format"], "nam");
+        assert_eq!(out["asset"]["firmware96_compatible"], false);
+        assert_eq!(out["asset"]["local_only"], true);
+
+        // Estrutura inválida, tipo desconhecido e teto de
+        // 4 MiB conferido no hex antes de decodificar.
+        let broken = format!("{{\"architecture\":{}", " ".repeat(160));
+        for input in [
+            json!({"cmd": "validate_asset", "kind": "ir", "name": "cab.wav",
+                   "data_hex": to_hex(b"nao e wav")}),
+            json!({"cmd": "validate_asset", "kind": "amp", "name": "modelo.nam",
+                   "data_hex": to_hex(broken.as_bytes())}),
+            json!({"cmd": "validate_asset", "kind": "preset", "name": "x.bin",
+                   "data_hex": to_hex(&[1u8; 256])}),
+            json!({"cmd": "validate_asset", "kind": "amp", "name": "modelo.bin",
+                   "data_hex": "00".repeat(assets::MAX_ASSET_BYTES + 1)}),
+            json!({"cmd": "validate_asset", "kind": "amp", "name": "modelo.bin",
+                   "data_hex": "zz"}),
+        ] {
+            let out = run_json(input);
+            assert_eq!(out["ok"], false, "{out}");
+        }
+    }
+
+    #[test]
+    fn comando_build_ir_cab_buffer() {
+        let out = run_json(json!({
+            "cmd": "build_ir_cab_buffer",
+            "name": "cab.wav",
+            "data_hex": to_hex(&wav_pcm16_mono(2_000)),
+        }));
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["buffer_bytes"], 4_096);
+        assert_eq!(out["samples"], 1_358);
+        assert_eq!(out["truncated"], true);
+        assert_eq!(out["sourceRate"], 44_100);
+        assert_eq!(out["level"], 50);
+        let hex = out["buffer_hex"].as_str().expect("buffer em hex");
+        assert_eq!(hex.len(), 8_192);
+        // CAB\0, 14 zeros, 0x01, nível 50 e a primeira
+        // amostra 0,5 em int24 little-endian.
+        assert!(hex.starts_with("43414200"), "{}", &hex[..64]);
+        assert_eq!(&hex[36..40], "0132");
+        assert_eq!(&hex[40..46], "000040");
+        assert!(hex.ends_with("0000000000"));
+
+        let out = run_json(json!({
+            "cmd": "build_ir_cab_buffer",
+            "name": "cab.wav",
+            "data_hex": to_hex(&wav_pcm16_mono(16)),
+            "level": 101,
+        }));
+        assert_eq!(out["ok"], false, "{out}");
+    }
+
+    #[test]
+    fn comando_ir_upload_frames() {
+        // 4096 bytes em blocos de 1015: quatro blocos cheios,
+        // um de 36, carregar na cadeia e guardar no slot.
+        let out = run_json(json!({
+            "cmd": "ir_upload_frames",
+            "name": "cab.wav",
+            "data_hex": to_hex(&wav_pcm16_mono(1_024)),
+            "slot": 3,
+            "level": 50,
+        }));
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["samples"], 1_024);
+        assert_eq!(out["truncated"], false);
+        let frames = out["frames_hex"].as_array().expect("quadros");
+        assert_eq!(frames.len(), 7);
+        let first = frames[0].as_str().expect("primeiro quadro");
+        // Quadro de escrita: 00 59 22, comprimento do corpo,
+        // tipo 5, endereço 0x2000 e 1015 bytes de dados.
+        assert!(first.starts_with("005922"), "{first}");
+        assert!(first.contains("0500200000f70300"), "{first}");
+        let load = frames[5].as_str().expect("carregar na cadeia");
+        assert!(load.contains("05000000a001000002"), "{load}");
+        let store = frames[6].as_str().expect("guardar no slot");
+        // Slot 3 guarda em 0xF0000102 com um byte 00.
+        assert!(store.contains("05020100f001000000"), "{store}");
+        // Cada quadro passa na conferência de soma do núcleo.
+        for frame in frames {
+            let bytes = from_hex(frame.as_str().expect("hex")).expect("bytes");
+            parse_frame(&bytes).expect("soma do quadro");
+        }
+        // Slot fora de 1 a 8 e nível fora de 0 a 100 recusam.
+        for input in [
+            json!({"cmd": "ir_upload_frames", "name": "cab.wav",
+                   "data_hex": to_hex(&wav_pcm16_mono(16)), "slot": 0}),
+            json!({"cmd": "ir_upload_frames", "name": "cab.wav",
+                   "data_hex": to_hex(&wav_pcm16_mono(16)), "slot": 9}),
+            json!({"cmd": "ir_upload_frames", "name": "cab.wav",
+                   "data_hex": to_hex(&wav_pcm16_mono(16)),
+                   "slot": 1, "level": 101}),
+        ] {
+            let out = run_json(input);
+            assert_eq!(out["ok"], false, "{out}");
+        }
     }
 }

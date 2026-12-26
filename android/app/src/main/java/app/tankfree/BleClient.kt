@@ -1439,6 +1439,70 @@ class BleClient(
         }, onDone = onDone)
     }
 
+    /**
+     * Envia um IR de cab para um slot, um bloco por vez, cada
+     * bloco confirmado pelo ACK exato do pedal antes do próximo.
+     * Os quadros vêm montados pelo núcleo Rust a partir do
+     * buffer CAB provado na fonte aberta: blocos do buffer,
+     * carregar na cadeia ao vivo e guardar no slot escolhido.
+     * Cancelar para entre blocos, antes de guardar no slot: o
+     * slot antigo continua valendo e nada é fingido. Quem chama
+     * guarda o backup dos 36 presets antes e pede a confirmação
+     * de sobrescrita.
+     */
+    fun uploadCabIr(
+        framesHex: List<String>,
+        slot: Int,
+        cancelled: () -> Boolean,
+        onProgress: (Int, Int) -> Unit,
+        onDone: (Result<Unit>) -> Unit,
+    ) {
+        enqueue(null, "envio de IR ao slot $slot", work = {
+            try {
+                requireReady("enviar o IR")
+                if (framesHex.isEmpty()) {
+                    throw IllegalStateException(
+                        "nenhum bloco de IR para enviar",
+                    )
+                }
+                setPriority(true)
+                state("Enviando IR ao slot $slot")
+                for ((index, hex) in framesHex.withIndex()) {
+                    if (cancelled()) {
+                        throw IllegalStateException(
+                            "envio do IR cancelado antes de guardar " +
+                                "no slot $slot. O IR antigo do slot " +
+                                "continua valendo",
+                        )
+                    }
+                    val last = index == framesHex.lastIndex
+                    writeAndAck(
+                        hexToBytes(hex),
+                        if (last) {
+                            "guardar IR no slot $slot"
+                        } else {
+                            "bloco ${index + 1} de ${framesHex.size} do IR"
+                        },
+                    )
+                    safeMain("progresso do IR") {
+                        onProgress(index + 1, framesHex.size)
+                    }
+                    Thread.sleep(PACE_MS)
+                }
+                log(
+                    "IR guardado no slot $slot com confirmação do " +
+                        "pedal em cada bloco.",
+                )
+                state("Pedal conectado")
+            } catch (e: Throwable) {
+                log("Envio de IR falhou: ${e.message}")
+                throw e
+            } finally {
+                setPriority(false)
+            }
+        }, onDone = onDone)
+    }
+
     private fun hexToBytes(hex: String): ByteArray =
         ByteArray(hex.length / 2) {
             hex.substring(it * 2, it * 2 + 2).toInt(16).toByte()
