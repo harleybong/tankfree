@@ -1,6 +1,6 @@
 ---
 app: Tonka
-versao: 2.6.0
+versao: 2.6.1
 padrao_inicial: palco-limpo-claro
 interfaces:
   palco-limpo:
@@ -66,8 +66,10 @@ o pedal não tem. Tablet: cadeia vertical ao lado do foco.
 
 ## Regras comuns
 
-Barra inteligente animada: desconectado só Conectar e Ajustes,
-sem presets; conectado Pedal, Presets, Biblioteca e Ajustes.
+Barra inteligente animada: desconectado Conectar, Afinador e
+Ajustes, sem presets; conectado Pedal, Presets, Biblioteca,
+Afinador e Ajustes. Tablet a partir de 600dp usa trilho
+lateral rolável com os mesmos itens.
 Item novo da barra entra com animação suave, troca de aba
 anima sem atrasar a navegação. Todo diálogo tem X visível de
 48dp com rótulo Fechar nos três idiomas, fechar com animação
@@ -78,6 +80,31 @@ no escuro e no OLED. Nada cortado nos três idiomas: texto
 quebra, botão cresce e a rolagem passa da barra. Alvo de toque
 mínimo de 48dp, estado nunca só por cor, conectado também por
 texto e ponto, bloco ligado também por nome e chave.
+
+## Afinador em aba própria, 2.6.1
+
+Prévia aprovada `previa/previa-tonka-afinador-aba.html` como
+especificação. A barra do afinador sobre o preset saiu. A aba
+Afinador existe conectado e desconectado, nas duas interfaces,
+claro, escuro e OLED, celular e tablet. Título Afinador,
+explicação do toque na corda, cartão Microfone do celular com
+Sempre o microfone interno, cartão de permissão com borda
+vermelha quando falta permissão e o medidor apagado atrás,
+nota grande, frequência, cents em vermelho ou verde, medidor,
+escala -50, 0 e +50, seis cordas alvo com nome grande e nome
+completo embaixo, afinações em chips roláveis na ordem
+cromático, violão padrão, guitarra padrão, meio tom abaixo,
+um tom abaixo, Drop D, DADGAD e Open G, referência A4 com
+menos e mais de 48dp e privacidade no fim. Palco limpo:
+cartão em volta do medidor e semicírculo com agulha. Focada:
+sem cartão e trilha horizontal com marcador. Corda automática
+detectada ganha borda vermelha, corda fixa pelo toque fica
+preenchida de vermelho, toque de novo volta ao automático.
+Afinação e A4 guardados neste aparelho. Permissão só ao entrar
+na aba, microfone interno conferido na rota, sem reserva para
+Bluetooth, fone ou USB, erro visível, parar ao sair da aba,
+voltar ou ir para o fundo, nada gravado nem enviado, sem som
+nenhuma nota inventada. Sem liquid glass.
 
 ## Rejeitado
 

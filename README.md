@@ -32,11 +32,12 @@ e vermelho contido, cadeia em linha, um bloco em foco por vez
 e Salvar e Desfazer só quando há alteração. As duas têm
 claro, escuro e preto OLED, parâmetros completos retráteis
 com estado lembrado, barra inteligente animada, desconectado
-só Conectar e Ajustes, conectado Pedal, Presets, Biblioteca e
-Ajustes, e X visível em todo diálogo. As direções aprovadas
-estão em `DESIGN.md` e nas prévias
-`previa/previa-tonka-c-palco-limpo.html` e
-`previa/previa-tonka-f-focada.html`. Atalhos por função,
+Conectar, Afinador e Ajustes, conectado Pedal, Presets,
+Biblioteca, Afinador e Ajustes, e X visível em todo diálogo.
+As direções aprovadas estão em `DESIGN.md` e nas prévias
+`previa/previa-tonka-c-palco-limpo.html`,
+`previa/previa-tonka-f-focada.html` e
+`previa/previa-tonka-afinador-aba.html`. Atalhos por função,
 pedal, guitarra e presets nos três idiomas, acompanham o app
 para a busca do aparelho, sem promessa de indexação.
 
@@ -98,13 +99,20 @@ abertura seguinte dá para copiar o diagnóstico da queda ou
 limpar, também pelo diagnóstico dos Ajustes. Firmware,
 reparo e restauração de fábrica ficam fora sempre.
 
-O afinador mora na barra de baixo, sobre o preset, nas duas
-interfaces: nota, frequência, cents, medidor e cordas
-E A D G B e, com o mesmo algoritmo do Toma. Ele escuta só pelo
-microfone interno do celular, nunca por fone, pedal Bluetooth
-ou USB, e se o microfone interno estiver indisponível mostra o
-erro sem capturar. A permissão é pedida só ao abrir a barra,
-nada é gravado e nada é enviado.
+O afinador tem aba própria nas duas interfaces, com ou sem
+pedal conectado: nota, frequência, cents, medidor e cordas
+alvo, com o mesmo algoritmo do Toma. As opções são cromático,
+violão padrão, guitarra padrão, meio tom abaixo, um tom
+abaixo, Drop D, DADGAD e Open G, com a escolha guardada neste
+aparelho. A referência A4 ajusta de 400 a 480 Hz e também fica
+guardada. A corda alvo é automática, e tocar numa corda fixa
+o alvo até tocar de novo. Ele escuta só pelo microfone
+interno do celular, nunca por fone, pedal Bluetooth ou USB, e
+se o microfone interno estiver indisponível mostra o erro sem
+capturar, sem reserva para outro microfone. A permissão é
+pedida só ao entrar na aba, sair da aba, voltar ou ir para o
+fundo para o microfone na hora, nada é gravado e nada é
+enviado. Sem som, nenhuma nota é inventada.
 
 Na Biblioteca, Comunidade e arquivos abre a comunidade oficial
 no navegador, sem guardar senha, e importa IR .wav e amp
@@ -160,7 +168,7 @@ APK sem Gradle, padrão usado neste ambiente:
 
 ```sh
 ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-  ./scripts/build-apk-manual.sh 2.6.0 23
+  ./scripts/build-apk-manual.sh 2.6.1 24
 ```
 
 A chave de assinatura fica fora do repositório, em `.tools/` no

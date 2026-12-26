@@ -5,8 +5,8 @@
          atualização pelo GitHub. Sem conta, sem nuvem, sem anúncio,
          sem rastreador. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Microfone só do afinador, só com a barra aberta e só o
-         interno do celular. Nada gravado, nada enviado. -->
+    <!-- Microfone só do afinador, só com a aba dele aberta e
+         só o interno do celular. Nada gravado, nada enviado. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission

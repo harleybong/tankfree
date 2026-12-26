@@ -34,6 +34,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -61,8 +62,11 @@ import java.util.Locale
  * em foco por vez e Salvar e Desfazer só com alteração. As duas
  * têm claro, escuro e preto OLED, parâmetros completos
  * retráteis com estado lembrado, barra inteligente animada,
- * desconectado só Conectar e Ajustes, conectado Pedal, Presets,
- * Biblioteca e Ajustes, e X visível em todo diálogo.
+ * desconectado Conectar, Afinador e Ajustes, conectado Pedal,
+ * Presets, Biblioteca, Afinador e Ajustes, e X visível em
+ * todo diálogo. O afinador tem aba própria, com afinações,
+ * referência A4 e cordas alvo, escutando só o microfone
+ * interno do celular enquanto a aba estiver aberta.
  *
  * Sem pedal conectado e sem leitura anterior, a tela inicial é o
  * cartão honesto de conexão, sem preset inventado. Com leitura
@@ -281,26 +285,41 @@ class MainActivity : Activity() {
     private val reqImportAmp = 45
     private val reqMicPerm = 46
 
-    // Afinador na barra de baixo, sobre o preset, sem tela
-    // separada. Só escuta com a barra aberta e só pelo
-    // microfone interno do celular.
-    private var tunerOpen = false
+    // Afinador em aba própria. Só escuta com a aba aberta e só
+    // pelo microfone interno do celular. Afinação escolhida e
+    // referência A4 ficam guardadas neste aparelho. A corda
+    // fixa vale na sessão: toque fixa, toque de novo volta
+    // para a detecção automática.
     private var tunerMic: TunerMic? = null
+    private var tunerMode = TunerLogic.DEFAULT_ID
+    private var tunerA4 = TunerLogic.A4_DEFAULT
     private var tunerNote = ""
+    private var tunerTargetLabel = ""
     private var tunerFreq = 0.0
     private var tunerCents = 0.0
     private var tunerHeard = false
     private var tunerInTune = false
-    private var tunerString = -1
+    private var tunerSelectedString = -1
+    private var tunerAutoString = -1
     private var tunerError = ""
+    private var tunerPermissionAsked = false
     private var tunerViews: TunerViews? = null
+    private var lastRenderedTab = ""
 
     private class TunerViews(
         val state: TextView,
         val note: TextView,
-        val detail: TextView,
+        val freq: TextView,
+        val cents: TextView,
         val meter: TunerMeterView,
-        val strings: List<TextView>,
+        val strings: List<View>,
+        val stringNames: List<TextView>,
+        val stringLabels: List<TextView>,
+        val chips: List<TextView>,
+        val a4Value: TextView,
+        val permissionCard: View,
+        val tuneCard: View,
+        val retryButton: View,
     )
 
     // Envio de IR em andamento, com cancelamento entre blocos.
@@ -381,6 +400,14 @@ class MainActivity : Activity() {
             ?.takeIf { it in setOf("sistema", "pt", "en", "es") }
             ?: "sistema"
         I18n.resolve(languageChoice, systemLanguage())
+        tunerMode = TunerLogic.sanitizeId(
+            prefs.safeString("afinador_modo", null),
+        )
+        tunerA4 = TunerLogic.sanitizeA4(
+            prefs.safeLong(
+                "afinador_a4", TunerLogic.A4_DEFAULT.toLong(),
+            ).toInt(),
+        )
         autoReconnect = prefs.safeBoolean("reconectar_automatico", true)
         lastPedalName = prefs.safeString("ultimo_pedal_nome", "")
             ?.take(80) ?: ""
@@ -431,12 +458,19 @@ class MainActivity : Activity() {
                 identity = ""
                 if (!loadLastRead()) source = Source.DESCONECTADO
                 else source = Source.MEMORIA
-                if (!demo && (tab == "Presets" || tab == "Biblioteca")) {
+                if (!demo && tab == "Presets") {
                     tab = "Pedal"
-                    tabHistory.removeAll {
-                        it == "Presets" || it == "Biblioteca"
-                    }
                     animateNextRender = true
+                }
+                if (!demo) {
+                    // Histórico saneado para o estado sem pedal:
+                    // Presets sai, Biblioteca e Afinador ficam,
+                    // porque os dois funcionam desconectado.
+                    val clean = NavigationLogic.sanitizeHistory(
+                        tabHistory, connected = false,
+                    )
+                    tabHistory.clear()
+                    tabHistory.addAll(clean)
                 }
                 if (!destroying && autoReconnect &&
                     lastPedalAddress.isNotBlank() && !dropRetryUsed
@@ -507,7 +541,23 @@ class MainActivity : Activity() {
                 if (!destroying) showInstallDialog(version, file)
             }
         }
+        // Voltou para a frente ainda na aba Afinador: o
+        // microfone que parou no fundo volta a escutar, se a
+        // permissão estiver dada. Sem permissão, nada é pedido
+        // aqui: o pedido só acontece ao entrar na aba ou no
+        // botão do cartão de permissão.
+        if (tab == "Afinador" && hasMicPermission()) {
+            if (tunerError == "sem-permissao") {
+                tunerError = ""
+                render()
+            }
+            startTunerMic()
+        }
     }
+
+    private fun hasMicPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
 
     private fun restorePendingInstall(
         prefs: android.content.SharedPreferences,
@@ -601,8 +651,9 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
-        // Fundo, outra aba ou tela desligada: o microfone do
-        // afinador para na hora e só volta ao abrir a barra.
+        // Fundo ou tela desligada: o microfone do afinador
+        // para na hora. Ele só volta com a aba aberta e o app
+        // na frente.
         stopTunerMic()
         super.onPause()
     }
@@ -649,53 +700,45 @@ class MainActivity : Activity() {
 
     @Deprecated("voltar tratado aqui")
     override fun onBackPressed() {
-        // Voltar navega dentro do app e só fecha no fim da pilha.
-        // Na demonstração, o voltar sai dela antes de tudo.
-        // Com o afinador aberto, o voltar fecha a barra primeiro.
-        if (tunerOpen && tab == "Pedal") {
-            closeTuner()
-        } else if (demo) {
+        // Voltar navega dentro do app e só fecha no fim da
+        // pilha. Na demonstração, o voltar sai dela antes de
+        // tudo. O destino vem do histórico saneado: aba que
+        // não existe no estado atual, como Presets sem pedal,
+        // e repetição da aba atual nunca são destino. Sair da
+        // aba Afinador pelo voltar para o microfone na hora,
+        // no desenho da aba seguinte.
+        if (demo) {
             closeDemo()
-        } else if (tabHistory.isNotEmpty()) {
-            // História nunca aponta para aba que a barra atual
-            // não mostra: desconectado, Presets e Biblioteca
-            // viram Conectar, sem beco ao voltar de Ajustes.
-            var next = tabHistory.removeAt(tabHistory.lastIndex)
-            while (!connectedLike() &&
-                (next == "Presets" || next == "Biblioteca") &&
-                tabHistory.isNotEmpty()
-            ) {
-                next = tabHistory.removeAt(tabHistory.lastIndex)
-            }
-            tab = if (!connectedLike() &&
-                (next == "Presets" || next == "Biblioteca")
-            ) {
-                "Pedal"
-            } else {
-                next
-            }
-            animateNextRender = true
-            render()
-        } else if (tab != "Pedal") {
-            tab = "Pedal"
-            render()
-        } else {
+            return
+        }
+        val (next, rest) = NavigationLogic.back(
+            tabHistory, tab, connectedLike(),
+        )
+        tabHistory.clear()
+        tabHistory.addAll(rest)
+        if (next == null) {
             @Suppress("DEPRECATION")
             super.onBackPressed()
+        } else {
+            if (tab == "Afinador" && next != "Afinador") {
+                stopTunerMic()
+            }
+            tab = next
+            animateNextRender = true
+            render()
         }
     }
 
     private fun goTab(rawNext: String) {
-        val next = if (!connectedLike() &&
-            (rawNext == "Presets" || rawNext == "Biblioteca")
-        ) {
-            "Pedal"
-        } else {
-            rawNext
-        }
+        val connected = connectedLike()
+        val next = NavigationLogic.sanitizeTab(rawNext, connected)
         if (next == tab) return
-        if (next != "Pedal") stopTunerMic()
-        tabHistory.add(tab)
+        if (tab == "Afinador" && next != "Afinador") stopTunerMic()
+        val history = NavigationLogic.push(
+            tabHistory, tab, next, connected,
+        )
+        tabHistory.clear()
+        tabHistory.addAll(history)
         tab = next
         animateNextRender = true
         render()
@@ -706,14 +749,12 @@ class MainActivity : Activity() {
         demo || (source == Source.PEDAL && identity.isNotBlank())
 
     /**
-     * Barra inteligente: desconectado só Conectar e Ajustes, sem
-     * presets; conectado Pedal, Presets, Biblioteca e Ajustes.
+     * Barra inteligente: desconectado Conectar, Afinador e
+     * Ajustes, sem presets; conectado Pedal, Presets,
+     * Biblioteca, Afinador e Ajustes.
      */
-    private fun navItems(): List<String> = if (connectedLike()) {
-        listOf("Pedal", "Presets", "Biblioteca", "Ajustes")
-    } else {
-        listOf("Conectar", "Ajustes")
-    }
+    private fun navItems(): List<String> =
+        NavigationLogic.navItems(connectedLike())
 
     private fun navTap(name: String) {
         if (name == "Conectar") {
@@ -723,12 +764,7 @@ class MainActivity : Activity() {
             // reconexão já em andamento, o fluxo voltava cedo
             // sem desenhar nada: Ajustes virava beco e o voltar
             // caía no mesmo lugar.
-            if (tab != "Pedal") {
-                tabHistory.add(tab)
-                tab = "Pedal"
-                animateNextRender = true
-                render()
-            }
+            if (tab != "Pedal") goTab("Pedal")
             if (!reconnecting) connectFlow()
         } else {
             goTab(name)
@@ -783,6 +819,7 @@ class MainActivity : Activity() {
         }
         preDemoSource = null
         tabHistory.clear()
+        if (tab == "Afinador") stopTunerMic()
         tab = "Pedal"
         render()
     }
@@ -1328,22 +1365,6 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 ),
             )
-            if (tab == "Pedal") {
-                val bar = tunerBar()
-                tunerBarView = bar
-                frame.addView(
-                    bar,
-                    FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        Gravity.BOTTOM,
-                    ).apply {
-                        setMargins(dp(128), 0, dp(28), dp(18))
-                    },
-                )
-            } else {
-                tunerBarView = null
-            }
         } else {
             frame.addView(
                 scroll,
@@ -1355,22 +1376,6 @@ class MainActivity : Activity() {
             val nav = bottomNav()
             floatingNav = nav
             frame.addView(nav)
-            if (tab == "Pedal") {
-                val bar = tunerBar()
-                tunerBarView = bar
-                frame.addView(
-                    bar,
-                    FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        Gravity.BOTTOM,
-                    ).apply {
-                        setMargins(dp(16), 0, dp(16), dp(104))
-                    },
-                )
-            } else {
-                tunerBarView = null
-            }
         }
         frame.setOnApplyWindowInsetsListener { v, insets ->
             val top: Int
@@ -1394,17 +1399,11 @@ class MainActivity : Activity() {
                 right = insets.systemWindowInsetRight
             }
             if (wide()) {
-                tunerBarView?.let { bar ->
-                    val lp = bar.layoutParams as FrameLayout.LayoutParams
-                    lp.bottomMargin = bottom + dp(18)
-                    lp.rightMargin = right + dp(28)
-                    bar.layoutParams = lp
-                }
                 column.setPadding(
                     dp(if (focada) 36 else 28),
                     top + dp(20),
                     right + dp(if (focada) 36 else 28),
-                    bottom + dp(if (tunerOpen && tab == "Pedal") 420 else 28),
+                    bottom + dp(28),
                 )
             } else {
                 // Respiro para o fim da rolagem passar da barra
@@ -1416,30 +1415,37 @@ class MainActivity : Activity() {
                     dp(side),
                     top + dp(14),
                     dp(side),
-                    bottom + dp(if (tunerOpen && tab == "Pedal") 520 else 210),
+                    bottom + dp(150),
                 )
                 floatingNav?.let { nav ->
                     val lp = nav.layoutParams as FrameLayout.LayoutParams
                     lp.bottomMargin = bottom + dp(14)
                     nav.layoutParams = lp
                 }
-                tunerBarView?.let { bar ->
-                    val lp = bar.layoutParams as FrameLayout.LayoutParams
-                    lp.bottomMargin = bottom + dp(104)
-                    bar.layoutParams = lp
-                }
             }
             railPadding?.invoke(top, bottom, left)
             v.invalidate()
             insets
+        }
+        // Entrar e sair da aba Afinador é detectado aqui, em
+        // todo caminho: barra, trilho, voltar, atalho,
+        // demonstração e queda de conexão. Sair para o
+        // microfone na hora. Entrar pede a permissão e liga o
+        // microfone só depois do desenho, sem redesenhar no
+        // meio do desenho atual.
+        val previousTab = lastRenderedTab
+        if (previousTab == "Afinador" && tab != "Afinador") {
+            leaveTunerTab()
         }
         column.addView(topBar())
         when (tab) {
             "Pedal" -> pedalTab(column)
             "Presets" -> presetsTab(column)
             "Biblioteca" -> libraryTab(column)
+            "Afinador" -> tunerTab(column)
             else -> settingsTab(column)
         }
+        lastRenderedTab = tab
         root = frame
         setContentView(frame)
         if (animateNextRender) {
@@ -1451,17 +1457,22 @@ class MainActivity : Activity() {
             column.animate().alpha(1f).translationY(0f)
                 .setDuration(320).start()
         }
+        if (previousTab != "Afinador" && tab == "Afinador") {
+            window.decorView.post {
+                if (!destroying && tab == "Afinador") enterTunerTab()
+            }
+        }
     }
 
     private var railPadding: ((Int, Int, Int) -> Unit)? = null
     private var floatingNav: View? = null
-    private var tunerBarView: View? = null
 
     private fun sideRail(): View {
+        // Trilho rolável: com cinco itens conectado e janela
+        // baixa em paisagem ou dividida, nada fica cortado.
         val rail = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = rounded(pal.bar, 0, pal.line)
             setPadding(dp(12), dp(24), dp(12), dp(24))
         }
         railPadding = { top, bottom, left ->
@@ -1485,7 +1496,7 @@ class MainActivity : Activity() {
                 } else {
                     null
                 }
-                setPadding(dp(6), dp(12), dp(6), dp(12))
+                setPadding(dp(6), dp(10), dp(6), dp(10))
                 minimumHeight = dp(48)
                 contentDescription = I18n.tr(name)
                 isSelected = active
@@ -1493,8 +1504,11 @@ class MainActivity : Activity() {
                 if (name !in prevNavIds && prevNavIds.isNotEmpty()) {
                     alpha = 0f
                     translationY = dp(12).toFloat()
+                    scaleX = 0.82f
+                    scaleY = 0.82f
                     animate().alpha(1f).translationY(0f)
-                        .setDuration(450).start()
+                        .scaleX(1f).scaleY(1f)
+                        .setDuration(500).start()
                 }
             }
             item.addView(
@@ -1507,6 +1521,9 @@ class MainActivity : Activity() {
                 text(name, 12f, fg, bold = active).apply {
                     gravity = Gravity.CENTER
                     setPadding(0, dp(3), 0, 0)
+                    // Rótulo quebra em vez de cortar, nos três
+                    // idiomas e com fonte grande do sistema.
+                    maxLines = 2
                 },
             )
             rail.addView(
@@ -1518,7 +1535,7 @@ class MainActivity : Activity() {
             )
         }
         prevNavIds = items.toSet()
-        rail.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        rail.addView(View(this), LinearLayout.LayoutParams(1, dp(16), 1f))
         rail.addView(
             text(
                 pillText(),
@@ -1527,7 +1544,18 @@ class MainActivity : Activity() {
                 bold = true,
             ).apply { gravity = Gravity.CENTER },
         )
-        return rail
+        return ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            background = rounded(pal.bar, 0, pal.line)
+            addView(
+                rail,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
     }
 
     /** Logo do Palco limpo: círculo vermelho com botão giratório. */
@@ -1740,6 +1768,17 @@ class MainActivity : Activity() {
                     r(5f, 3f, 19f, 21f, 2f)
                     line(9f, 3f, 9f, 21f)
                 }
+                "Afinador" -> {
+                    // Diapasão: dois garfos, curva e haste.
+                    line(8f, 3f, 8f, 10f)
+                    line(16f, 3f, 16f, 10f)
+                    canvas.drawArc(
+                        RectF(8f * u, 6f * u, 16f * u, 15f * u),
+                        0f, 180f, false, stroke,
+                    )
+                    line(12f, 14.5f, 12f, 20f)
+                    line(8.5f, 20f, 15.5f, 20f)
+                }
                 else -> {
                     // Ajustes: engrenagem simples das prévias.
                     canvas.drawCircle(12f * u, 12f * u, 3.2f * u, stroke)
@@ -1756,41 +1795,73 @@ class MainActivity : Activity() {
         }
     }
 
-    /**
-     * Barra flutuante inteligente do celular: desconectado só
-     * Conectar e Ajustes, conectado as quatro abas, item novo
-     * entrando com animação suave. Palco limpo clara e arejada,
-     * Focada preta e vermelha contida, OLED só no contorno.
-     */
+    /** Verde de afinado legível no claro, escuro e OLED. */
+    private fun tunerGreen(): Int =
+        if (lightTheme) c("#16834B") else c("#42D17C")
+
     /**
      * Medidor do afinador. Palco limpo usa semicírculo com
      * agulha, Focada usa trilha horizontal com marcador, como
-     * nas prévias aprovadas. Zona verde no centro, dentro de
-     * 5 cents é afinado.
+     * na prévia aprovada. Zona verde no centro, dentro de
+     * 5 cents é afinado. A agulha desliza até o valor novo em
+     * vez de pular a cada janela de amostras.
      */
     private inner class TunerMeterView : View(this) {
         var cents: Double = 0.0
             set(value) {
                 field = value.coerceIn(-50.0, 50.0)
-                invalidate()
+                animateNeedle()
             }
         var heard: Boolean = false
             set(value) {
                 field = value
+                if (!value) {
+                    displayedCents = 0.0
+                    needleAnimating = false
+                }
                 invalidate()
             }
+        private var displayedCents = 0.0
+        private var needleAnimating = false
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        private fun animateNeedle() {
+            if (needleAnimating || !heard) {
+                invalidate()
+                return
+            }
+            needleAnimating = true
+            postOnAnimation(object : Runnable {
+                override fun run() {
+                    if (!heard) {
+                        needleAnimating = false
+                        return
+                    }
+                    displayedCents += (cents - displayedCents) * 0.35
+                    if (kotlin.math.abs(cents - displayedCents) < 0.1) {
+                        displayedCents = cents
+                    }
+                    invalidate()
+                    if (displayedCents != cents) {
+                        postOnAnimation(this)
+                    } else {
+                        needleAnimating = false
+                    }
+                }
+            })
+        }
 
         override fun onMeasure(w: Int, h: Int) {
             val width = MeasureSpec.getSize(w)
             setMeasuredDimension(
                 width,
-                dp(if (focada) 56 else 118),
+                dp(if (focada) 56 else 104),
             )
         }
 
         override fun onDraw(canvas: Canvas) {
-            val green = Color.rgb(46, 160, 67)
+            val green = tunerGreen()
+            val shown = displayedCents
             if (focada) {
                 val cy = height / 2f
                 val left = dp(10).toFloat()
@@ -1799,42 +1870,47 @@ class MainActivity : Activity() {
                 paint.style = Paint.Style.FILL
                 paint.color = pal.card2
                 canvas.drawRoundRect(
-                    RectF(left, cy - dp(7), right, cy + dp(7)),
-                    dp(7).toFloat(), dp(7).toFloat(), paint,
+                    RectF(left, cy - dp(4), right, cy + dp(4)),
+                    dp(4).toFloat(), dp(4).toFloat(), paint,
                 )
                 val zoneHalf = span * 0.05f
                 paint.color = green
                 canvas.drawRoundRect(
                     RectF(
-                        width / 2f - zoneHalf, cy - dp(7),
-                        width / 2f + zoneHalf, cy + dp(7),
+                        width / 2f - zoneHalf, cy - dp(4),
+                        width / 2f + zoneHalf, cy + dp(4),
                     ),
-                    dp(7).toFloat(), dp(7).toFloat(), paint,
+                    dp(4).toFloat(), dp(4).toFloat(), paint,
+                )
+                paint.color = muted
+                canvas.drawRect(
+                    width / 2f - dp(1), cy - dp(11),
+                    width / 2f + dp(1), cy + dp(11), paint,
                 )
                 if (heard) {
                     val x = width / 2f +
-                        (cents / 50.0).toFloat() * (span / 2f)
+                        (shown / 50.0).toFloat() * (span / 2f)
                     paint.color =
                         if (kotlin.math.abs(cents) <= 5.0) green else red
-                    canvas.drawCircle(x, cy, dp(13).toFloat(), paint)
+                    canvas.drawCircle(x, cy, dp(12).toFloat(), paint)
                     paint.color = Color.WHITE
                     canvas.drawCircle(x, cy, dp(5).toFloat(), paint)
                 }
             } else {
                 val cx = width / 2f
-                val cy = height - dp(14).toFloat()
-                val radius = minOf(width / 2f - dp(16), dp(96).toFloat())
+                val cy = height - dp(10).toFloat()
+                val radius = minOf(width / 2f - dp(16), dp(92).toFloat())
                 val arc = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
                 paint.style = Paint.Style.STROKE
                 paint.strokeCap = Paint.Cap.ROUND
-                paint.strokeWidth = dp(10).toFloat()
+                paint.strokeWidth = dp(11).toFloat()
                 paint.color = pal.card2
                 canvas.drawArc(arc, 180f, 180f, false, paint)
                 paint.color = green
                 canvas.drawArc(arc, 261f, 18f, false, paint)
                 if (heard) {
-                    val angle = Math.toRadians(270.0 + cents / 50.0 * 90.0)
-                    val inner = radius - dp(22)
+                    val angle = Math.toRadians(270.0 + shown / 50.0 * 90.0)
+                    val inner = radius - dp(20)
                     paint.color =
                         if (kotlin.math.abs(cents) <= 5.0) green else red
                     paint.strokeWidth = dp(4).toFloat()
@@ -1851,280 +1927,612 @@ class MainActivity : Activity() {
         }
     }
 
-    private val tunerStringNames = listOf("E", "A", "D", "G", "B", "e")
+    /** Microfone desenhado do cartão do afinador. */
+    private inner class MicIconView : View(this) {
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(2).toFloat()
+            strokeCap = Paint.Cap.ROUND
+            color = redSoft
+        }
+
+        override fun onMeasure(w: Int, h: Int) {
+            setMeasuredDimension(dp(30), dp(30))
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val u = width / 30f
+            canvas.drawRoundRect(
+                RectF(11f * u, 3f * u, 19f * u, 17f * u),
+                4f * u, 4f * u, stroke,
+            )
+            canvas.drawArc(
+                RectF(7f * u, 8f * u, 23f * u, 23f * u),
+                0f, 180f, false, stroke,
+            )
+            canvas.drawLine(15f * u, 23f * u, 15f * u, 27f * u, stroke)
+            canvas.drawLine(10f * u, 27f * u, 20f * u, 27f * u, stroke)
+        }
+    }
+
+    private fun tunerTuning(): TunerLogic.Tuning =
+        TunerLogic.tuning(tunerMode)
+
+    private fun clearTunerReading() {
+        tunerHeard = false
+        tunerInTune = false
+        tunerAutoString = -1
+        tunerNote = ""
+        tunerTargetLabel = ""
+        tunerFreq = 0.0
+        tunerCents = 0.0
+    }
+
+    private fun saveTunerPrefs() {
+        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+            .putString("afinador_modo", tunerMode)
+            .putLong("afinador_a4", tunerA4.toLong())
+            .apply()
+    }
 
     /**
-     * Barra do afinador embaixo, sobre o preset. Recolhida
-     * mostra título, microfone do celular e a nota. Expandida
-     * escuta só pelo microfone interno, com X de 48dp, nota,
-     * frequência, cents, medidor e cordas.
+     * Aba Afinador idêntica à prévia aprovada, nas duas
+     * interfaces: título, explicação, cartão do microfone
+     * interno, cartão de permissão quando falta, nota grande,
+     * frequência, cents, medidor, cordas alvo, afinações,
+     * referência A4 e privacidade. Palco limpo tem cartão em
+     * volta do medidor e semicírculo. Focada não tem cartão e
+     * usa a trilha horizontal. Tablet usa o trilho lateral e
+     * a mesma coluna, sem conteúdo cortado.
      */
-    private fun tunerBar(): View {
-        val bar = LinearLayout(this).apply {
+    private fun tunerTab(column: LinearLayout) {
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(pal.bar, 24, pal.line)
-            elevation = if (oled) 0f else dp(14).toFloat()
-            setPadding(dp(18), dp(12), dp(18), dp(14))
         }
-        if (!tunerOpen) {
-            bar.minimumHeight = dp(60)
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val titles = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-            }
-            titles.addView(text("Afinador", 16f, paper, bold = true))
-            titles.addView(
-                text(
-                    "Microfone do celular, toque para abrir",
-                    12.5f, muted,
-                ),
-            )
-            row.addView(
-                titles,
-                LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
-                ),
-            )
-            row.addView(
-                text(
-                    tunerNote.ifBlank { "E" },
-                    20f, redSoft, bold = true,
-                ).apply { setPadding(dp(10), 0, dp(10), 0) },
-            )
-            row.addView(text("⌃", 20f, muted, bold = true))
-            bar.addView(row)
-            bar.contentDescription = I18n.tr("Afinador") + ". " +
-                I18n.tr("Microfone do celular, toque para abrir")
-            bar.setOnClickListener { openTuner() }
-            return bar
-        }
-        val head = LinearLayout(this).apply {
+        column.addView(
+            content,
+            LinearLayout.LayoutParams(
+                if (veryWide()) dp(860) else
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL },
+        )
+        content.addView(
+            text("Afinador", 34f, paper, bold = true).apply {
+                setPadding(0, dp(22), 0, dp(4))
+            },
+        )
+        content.addView(
+            text(
+                "Toque uma corda perto do celular. Toque nela " +
+                    "para fixar o alvo, toque de novo para voltar " +
+                    "ao automático.",
+                14.5f, muted,
+            ).apply {
+                setLineSpacing(0f, 1.35f)
+                setPadding(0, 0, 0, dp(18))
+            },
+        )
+
+        val micCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            background = rounded(pal.card, 18, pal.line)
+            setPadding(dp(15), dp(13), dp(15), dp(13))
         }
-        head.addView(
-            text("Afinador", 17f, paper, bold = true),
+        micCard.addView(MicIconView())
+        val micTexts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+        }
+        micTexts.addView(
+            text("Microfone do celular", 15f, paper, bold = true),
+        )
+        micTexts.addView(
+            text(
+                "Sempre o microfone interno. Nunca Bluetooth, " +
+                    "fone ou USB.",
+                12.5f, muted,
+            ).apply {
+                setLineSpacing(0f, 1.3f)
+                setPadding(0, dp(3), 0, 0)
+            },
+        )
+        micCard.addView(
+            micTexts,
             LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
             ),
         )
-        head.addView(
-            text("Microfone do celular", 11.5f, redSoft, bold = true)
-                .apply {
-                    background = rounded(pal.card2, 999, pal.line)
-                    setPadding(dp(10), dp(6), dp(10), dp(6))
-                },
-        )
-        head.addView(
-            text("✕", 16f, paper, bold = true).apply {
-                gravity = Gravity.CENTER
-                contentDescription = I18n.tr("Fechar afinador")
-                background = rounded(pal.card2, 999, pal.line)
-                minWidth = dp(48)
-                minHeight = dp(48)
-                setPadding(dp(12), dp(12), dp(12), dp(12))
-                setOnClickListener { closeTuner() }
-            },
-            LinearLayout.LayoutParams(dp(48), dp(48)).apply {
-                setMargins(dp(10), 0, 0, 0)
-            },
-        )
-        bar.addView(head)
-        val state = text("", 13f, muted).apply {
-            setPadding(0, dp(8), 0, 0)
+        content.addView(micCard)
+
+        val permissionCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(pal.card, 20, red)
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+            visibility = if (tunerError == "sem-permissao") {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
         }
-        bar.addView(state)
-        val note = text("E", if (wide()) 64f else 52f, paper, bold = true)
-            .apply { gravity = Gravity.CENTER }
-        val detail = text("", 15f, muted, bold = true).apply {
+        permissionCard.addView(
+            text(
+                "Permissão do microfone", 16f, paper, bold = true,
+            ),
+        )
+        permissionCard.addView(
+            text(
+                "O Tonka usa somente o microfone interno do " +
+                    "celular para ouvir a corda. A permissão pode " +
+                    "ser revogada nos ajustes do celular.",
+                13.5f, muted,
+            ).apply {
+                setLineSpacing(0f, 1.35f)
+                setPadding(0, dp(6), 0, dp(10))
+            },
+        )
+        permissionCard.addView(
+            bigButton("Permitir microfone", primary = true) {
+                requestMicPermission()
+            },
+        )
+        content.addView(
+            permissionCard,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(16), 0, 0) },
+        )
+
+        val tuneCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            if (!focada) {
+                background = rounded(pal.card, 26, pal.line)
+                setPadding(dp(22), dp(20), dp(22), dp(22))
+            } else {
+                setPadding(0, dp(8), 0, 0)
+            }
+        }
+        val state = text("", 13.5f, muted).apply {
             gravity = Gravity.CENTER
+            setLineSpacing(0f, 1.3f)
         }
+        tuneCard.addView(state)
+        val note = text(
+            "· ·", if (wide()) 96f else 84f, paper,
+            bold = true, spacing = -0.03f,
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, 0)
+        }
+        tuneCard.addView(note)
+        val freq = text("", 15f, muted).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = dp(22)
+        }
+        tuneCard.addView(freq)
+        val cents = text("", 22f, redSoft, bold = true).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = dp(30)
+            setPadding(0, dp(2), 0, 0)
+        }
+        tuneCard.addView(cents)
         val meter = TunerMeterView()
-        if (focada) {
-            bar.addView(note)
-            bar.addView(detail)
-            bar.addView(
-                meter,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-        } else {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val left = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-            }
-            left.addView(note)
-            left.addView(detail)
-            row.addView(
-                left,
-                LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
-                ),
-            )
-            row.addView(
-                meter,
-                LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f,
-                ),
-            )
-            bar.addView(row)
-        }
+        tuneCard.addView(
+            meter,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
         val scale = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(4), 0, dp(4), 0)
         }
-        for (label in listOf("-50", "-25", "0", "+25", "+50")) {
+        for ((index, label) in listOf("-50", "0", "+50").withIndex()) {
             scale.addView(
-                text(label, 11f, muted).apply {
-                    gravity = Gravity.CENTER
+                text(label, 12f, muted).apply {
+                    gravity = when (index) {
+                        0 -> Gravity.START
+                        1 -> Gravity.CENTER
+                        else -> Gravity.END
+                    }
                 },
                 LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
                 ),
             )
         }
-        bar.addView(scale)
+        tuneCard.addView(scale)
+
         val stringsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(10), 0, 0)
+            setPadding(0, dp(16), 0, 0)
         }
-        val stringViews = mutableListOf<TextView>()
-        for ((index, name) in tunerStringNames.withIndex()) {
-            val cell = text(name, 17f, paper, bold = true).apply {
+        val stringViews = mutableListOf<View>()
+        val stringNames = mutableListOf<TextView>()
+        val stringLabels = mutableListOf<TextView>()
+        for (index in 0..5) {
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                minHeight = dp(if (wide()) 60 else 52)
-                background = rounded(pal.card2, 16, pal.line)
-                setPadding(dp(6), dp(14), dp(6), dp(14))
-                contentDescription = I18n.tr("Corda $name")
+                minimumHeight = dp(58)
+                background = rounded(
+                    if (focada) pal.card else pal.card2, 17, pal.line,
+                )
+                setPadding(dp(4), dp(8), dp(4), dp(8))
                 setOnClickListener {
-                    // Tocar na corda fixa o alvo, tocar de novo
-                    // volta para a detecção automática, como no
-                    // afinador do Toma.
-                    tunerString =
-                        if (tunerString == index) -1 else index
+                    tunerSelectedString = TunerLogic.toggleString(
+                        tunerSelectedString, index,
+                    )
+                    clearTunerReading()
                     updateTunerViews()
                 }
             }
+            val nameView = text("", 17f, paper, bold = true).apply {
+                gravity = Gravity.CENTER
+            }
+            val labelView = text("", 11f, muted).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(3), 0, 0)
+            }
+            cell.addView(nameView)
+            cell.addView(labelView)
             stringViews.add(cell)
+            stringNames.add(nameView)
+            stringLabels.add(labelView)
             stringsRow.addView(
                 cell,
                 LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
-                ).apply { setMargins(dp(3), 0, dp(3), 0) },
-            )
-        }
-        bar.addView(stringsRow)
-        if (tunerError == "sem-permissao") {
-            bar.addView(
-                bigButton("Permitir microfone do celular", primary = true) {
-                    requestMicPermission()
+                ).apply {
+                    setMargins(
+                        if (index == 0) 0 else dp(4), 0,
+                        if (index == 5) 0 else dp(4), 0,
+                    )
                 },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { setMargins(0, dp(12), 0, 0) },
             )
         }
-        bar.addView(
-            text(
-                "Nada gravado, nada enviado. O microfone do celular " +
-                    "só escuta enquanto esta barra estiver aberta. " +
-                    "Fone ou pedal Bluetooth nunca é usado como " +
-                    "microfone.",
-                12f, muted,
-            ).apply { setPadding(0, dp(12), 0, 0) },
+        tuneCard.addView(stringsRow)
+        val retryButton = bigButton("Tentar de novo", primary = false) {
+            tunerError = ""
+            updateTunerViews()
+            startTunerMic()
+        }.apply { visibility = View.GONE }
+        tuneCard.addView(
+            retryButton,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(14), 0, 0) },
         )
-        tunerViews = TunerViews(state, note, detail, meter, stringViews)
+        content.addView(
+            tuneCard,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(16), 0, 0) },
+        )
+
+        content.addView(
+            text(
+                "Afinação", 13f, pal.faint, bold = true,
+                spacing = 0.08f,
+            ).apply {
+                text = text.toString().uppercase(I18n.locale())
+                setPadding(dp(2), dp(22), dp(2), dp(9))
+            },
+        )
+        val chipsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val chipViews = mutableListOf<TextView>()
+        for (tuning in TunerLogic.tunings) {
+            val chip = text(tuning.namePt, 14f, paper).apply {
+                gravity = Gravity.CENTER
+                minimumHeight = dp(48)
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+                background = rounded(pal.card, 999, pal.line)
+                setOnClickListener {
+                    if (tunerMode != tuning.id) {
+                        tunerMode = tuning.id
+                        saveTunerPrefs()
+                        clearTunerReading()
+                        updateTunerViews()
+                    }
+                }
+            }
+            chipViews.add(chip)
+            chipsRow.addView(
+                chip,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, 0, dp(8), 0) },
+            )
+        }
+        val chipsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            setPadding(0, 0, dp(8), dp(4))
+            addView(chipsRow)
+        }
+        content.addView(chipsScroll)
+        // A afinação guardada aparece sem precisar rolar.
+        chipsScroll.post {
+            val selected = TunerLogic.tunings.indexOfFirst {
+                it.id == tunerMode
+            }
+            if (selected > 0 && selected < chipViews.size) {
+                chipsScroll.scrollTo(
+                    maxOf(0, chipViews[selected].left - dp(16)), 0,
+                )
+            }
+        }
+
+        content.addView(
+            text(
+                "A4", 13f, pal.faint, bold = true, spacing = 0.08f,
+            ).apply {
+                text = text.toString().uppercase(I18n.locale())
+                setPadding(dp(2), dp(18), dp(2), dp(9))
+            },
+        )
+        val a4Card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(pal.card, 18, pal.line)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        val a4Texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        a4Texts.addView(text("Referência", 15f, paper, bold = true))
+        a4Texts.addView(
+            text("Padrão 440 Hz", 12.5f, muted).apply {
+                setPadding(0, dp(3), 0, 0)
+            },
+        )
+        a4Card.addView(
+            a4Texts,
+            LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+            ),
+        )
+        fun stepButton(label: String, description: String, delta: Int) =
+            text(label, 22f, paper, bold = true).apply {
+                gravity = Gravity.CENTER
+                minWidth = dp(48)
+                minHeight = dp(48)
+                background = rounded(pal.card2, 999, pal.line)
+                contentDescription = I18n.tr(description)
+                setOnClickListener {
+                    val next = TunerLogic.stepA4(tunerA4, delta)
+                    if (next != tunerA4) {
+                        tunerA4 = next
+                        saveTunerPrefs()
+                        clearTunerReading()
+                        updateTunerViews()
+                    }
+                }
+            }
+        a4Card.addView(
+            stepButton("-", "Diminuir referência A4", -1),
+        )
+        val a4Value = text("", 16f, paper, bold = true).apply {
+            gravity = Gravity.CENTER
+            minWidth = dp(72)
+        }
+        a4Card.addView(a4Value)
+        a4Card.addView(
+            stepButton("+", "Aumentar referência A4", 1),
+        )
+        content.addView(a4Card)
+
+        content.addView(
+            text(
+                "O microfone só liga nesta aba. Nada é gravado " +
+                    "nem enviado. Sem som, nenhuma nota é inventada.",
+                13f, muted,
+            ).apply {
+                setLineSpacing(0f, 1.45f)
+                setPadding(dp(2), dp(16), dp(2), 0)
+            },
+        )
+
+        tunerViews = TunerViews(
+            state, note, freq, cents, meter,
+            stringViews, stringNames, stringLabels,
+            chipViews, a4Value, permissionCard, tuneCard,
+            retryButton,
+        )
         updateTunerViews()
-        return bar
     }
 
     private fun updateTunerViews() {
         val views = tunerViews ?: return
-        val green = Color.rgb(46, 160, 67)
-        when (tunerError) {
-            "sem-permissao" -> views.state.text = I18n.tr(
+        val tuning = tunerTuning()
+        val selected = TunerLogic.sanitizeString(tunerSelectedString)
+        val selectedLabel = if (selected >= 0) {
+            tuning.stringsLabel[selected]
+        } else {
+            ""
+        }
+        views.state.text = when (tunerError) {
+            "sem-permissao" -> I18n.tr(
                 "Sem permissão do microfone o afinador não escuta. " +
-                    "A permissão vale só com a barra aberta e pode " +
-                    "ser revogada nos ajustes do celular.",
+                    "A permissão pode ser revogada nos ajustes " +
+                    "do celular.",
             )
-            "interno-indisponivel" -> views.state.text = I18n.tr(
+            "interno-indisponivel" -> I18n.tr(
                 "O microfone interno do celular está indisponível. " +
                     "O afinador não captura por fone, pedal " +
                     "Bluetooth ou USB.",
             )
-            "leitura-falhou" -> views.state.text = I18n.tr(
-                "A leitura do microfone interno falhou. Feche e " +
-                    "abra o afinador para tentar de novo.",
+            "leitura-falhou" -> I18n.tr(
+                "A leitura do microfone interno falhou. Toque em " +
+                    "tentar de novo ou saia e volte para esta aba.",
             )
-            else -> views.state.text = when {
-                tunerInTune -> I18n.tr("Afinado.")
-                tunerHeard && tunerString >= 0 -> I18n.tr(
-                    "Ouvindo. Toque a corda " +
-                        "${tunerStringNames[tunerString]}.",
+            else -> when {
+                tunerHeard && tunerInTune -> I18n.tr("Afinado.")
+                tunerHeard && selected >= 0 -> I18n.tr(
+                    "Ouvindo. Alvo fixo na corda $selectedLabel.",
+                )
+                tunerHeard && tunerAutoString >= 0 -> I18n.tr(
+                    "Ouvindo. Corda " +
+                        "${tuning.stringsLabel[tunerAutoString]} " +
+                        "detectada.",
                 )
                 tunerHeard -> I18n.tr("Ouvindo.")
-                tunerString >= 0 -> I18n.tr(
-                    "Sem som ainda. Toque a corda " +
-                        "${tunerStringNames[tunerString]} perto do celular.",
+                selected >= 0 -> I18n.tr(
+                    "Sem som ainda. Toque a corda $selectedLabel " +
+                        "perto do celular. Alvo fixo.",
                 )
                 else -> I18n.tr(
                     "Sem som ainda. Toque uma corda perto do celular.",
                 )
             }
         }
-        views.note.text = tunerNote.ifBlank { "E" }
-        views.note.setTextColor(if (tunerInTune) green else paper)
-        views.detail.text = if (tunerHeard) {
-            val centsText = if (tunerCents >= 0) {
-                "+${tunerCents.toInt()}"
-            } else {
-                "${tunerCents.toInt()}"
-            }
-            I18n.tr(
-                "$centsText cents · " +
-                    String.format(I18n.locale(), "%.1f", tunerFreq) +
-                    " Hz",
-            )
+        views.note.text = when {
+            tunerHeard && tunerNote.isNotBlank() -> tunerNote
+            selected >= 0 -> selectedLabel
+            else -> "· ·"
+        }
+        views.note.setTextColor(
+            if (tunerHeard && tunerInTune) tunerGreen() else paper,
+        )
+        views.freq.text = if (tunerHeard) {
+            String.format(I18n.locale(), "%.1f", tunerFreq) + " Hz"
         } else {
             ""
         }
-        views.meter.cents = tunerCents
-        views.meter.heard = tunerHeard
-        for ((index, cell) in views.strings.withIndex()) {
-            val active = index == tunerString
-            cell.background = rounded(
-                if (active) red else pal.card2, 16,
-                if (active) null else pal.line,
-            )
-            cell.setTextColor(if (active) Color.WHITE else paper)
+        views.cents.text = if (tunerHeard) {
+            val rounded = kotlin.math.round(tunerCents).toInt()
+            val sign = if (rounded > 0) "+" else ""
+            "$sign$rounded cents"
+        } else {
+            ""
         }
+        views.cents.setTextColor(
+            if (tunerInTune) tunerGreen() else redSoft,
+        )
+        views.meter.heard = tunerHeard
+        views.meter.cents = tunerCents
+
+        val active = when {
+            selected >= 0 -> selected
+            tunerHeard -> tunerAutoString
+            else -> -1
+        }
+        for (index in 0..5) {
+            val label = tuning.stringsLabel[index]
+            val cell = views.strings[index]
+            val nameView = views.stringNames[index]
+            val labelView = views.stringLabels[index]
+            nameView.text = label.filter { !it.isDigit() }
+            labelView.text = label
+            when {
+                index == selected -> {
+                    cell.background = rounded(red, 17)
+                    nameView.setTextColor(Color.WHITE)
+                    labelView.setTextColor(Color.WHITE)
+                }
+                index == active -> {
+                    cell.background = rounded(
+                        if (focada) pal.card else pal.card2, 17, red,
+                    )
+                    nameView.setTextColor(redSoft)
+                    labelView.setTextColor(muted)
+                }
+                else -> {
+                    cell.background = rounded(
+                        if (focada) pal.card else pal.card2, 17,
+                        pal.line,
+                    )
+                    nameView.setTextColor(paper)
+                    labelView.setTextColor(muted)
+                }
+            }
+            cell.isSelected = index == active
+            cell.contentDescription = I18n.tr(
+                when {
+                    index == selected ->
+                        "Corda $label, alvo fixo. Toque para " +
+                            "voltar ao automático."
+                    index == active ->
+                        "Corda $label detectada. Toque para " +
+                            "fixar o alvo."
+                    else ->
+                        "Corda $label. Toque para fixar o alvo."
+                },
+            )
+        }
+        for ((index, chip) in views.chips.withIndex()) {
+            val isSelected = TunerLogic.tunings[index].id == tunerMode
+            chip.background = if (isSelected) {
+                rounded(red, 999)
+            } else {
+                rounded(pal.card, 999, pal.line)
+            }
+            chip.setTextColor(if (isSelected) Color.WHITE else paper)
+            chip.typeface = Typeface.create(
+                Typeface.DEFAULT,
+                if (isSelected) Typeface.BOLD else Typeface.NORMAL,
+            )
+            chip.isSelected = isSelected
+        }
+        views.a4Value.text = "$tunerA4 Hz"
+        views.permissionCard.visibility =
+            if (tunerError == "sem-permissao") {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+        views.tuneCard.alpha =
+            if (tunerError == "sem-permissao") 0.35f else 1f
+        views.retryButton.visibility =
+            if (tunerError == "interno-indisponivel" ||
+                tunerError == "leitura-falhou"
+            ) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
     }
 
-    private fun openTuner() {
-        tunerOpen = true
-        tunerError = ""
-        render()
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
+    /**
+     * Entrar na aba Afinador é o único momento em que a
+     * permissão do microfone é pedida sem toque, e o
+     * microfone só liga aqui, com a aba aberta.
+     */
+    private fun enterTunerTab() {
+        if (destroying || tab != "Afinador") return
+        if (hasMicPermission()) {
+            if (tunerError == "sem-permissao") tunerError = ""
+            updateTunerViews()
             startTunerMic()
         } else {
             tunerError = "sem-permissao"
             updateTunerViews()
-            requestMicPermission()
+            if (!tunerPermissionAsked) {
+                tunerPermissionAsked = true
+                requestMicPermission()
+            }
         }
     }
 
+    /** Sair da aba Afinador para o microfone na hora. */
+    private fun leaveTunerTab() {
+        stopTunerMic()
+        tunerPermissionAsked = false
+        tunerError = ""
+        tunerViews = null
+    }
+
     private fun requestMicPermission() {
+        tunerPermissionAsked = true
         try {
             requestPermissions(
                 arrayOf(Manifest.permission.RECORD_AUDIO),
@@ -2137,16 +2545,21 @@ class MainActivity : Activity() {
     }
 
     private fun startTunerMic() {
-        if (!tunerOpen || destroying) return
+        if (destroying || tab != "Afinador") return
+        if (!hasMicPermission()) {
+            tunerError = "sem-permissao"
+            updateTunerViews()
+            return
+        }
         if (tunerMic?.isRunning == true) return
         val mic = TunerMic(
             this,
             onSamples = { samples -> onTunerSamples(samples) },
             onError = { code ->
                 window.decorView.post {
+                    if (destroying || tab != "Afinador") return@post
                     tunerError = code
-                    tunerHeard = false
-                    tunerInTune = false
+                    clearTunerReading()
                     updateTunerViews()
                 }
             },
@@ -2161,56 +2574,70 @@ class MainActivity : Activity() {
     private fun stopTunerMic() {
         tunerMic?.stop()
         tunerMic = null
-        tunerHeard = false
-        tunerInTune = false
-    }
-
-    private fun closeTuner() {
-        stopTunerMic()
-        tunerOpen = false
-        tunerError = ""
-        tunerViews = null
-        render()
+        clearTunerReading()
     }
 
     private fun onTunerSamples(samples: FloatArray) {
-        if (!tunerOpen || destroying) return
+        if (destroying || tab != "Afinador") return
+        val mode = tunerMode
+        val selected = TunerLogic.sanitizeString(tunerSelectedString)
+        val a4 = tunerA4
         val request = JSONObject()
             .put("cmd", "tuner_detect")
             .put("sample_rate", TunerMic.SAMPLE_RATE)
-            .put("a4", 440.0)
-            .put("tuning_mode", "guitarra-padrao")
+            .put("a4", a4.toDouble())
+            .put("tuning_mode", TunerLogic.coreMode(mode, selected))
         val array = JSONArray()
         for (sample in samples) array.put(sample.toDouble())
         request.put("samples", array)
-        if (tunerString >= 0) {
-            request.put("selected_string", tunerString)
+        if (selected >= 0) {
+            request.put("selected_string", selected)
         }
         val out = RustCore.command(request)
         window.decorView.post {
-            if (!tunerOpen || destroying) return@post
-            if (!out.optBoolean("ok") || !out.optBoolean("detected")) {
-                tunerHeard = false
-                tunerInTune = false
-                updateTunerViews()
+            // Leitura de afinação, corda ou referência antiga
+            // não pinta a tela depois da troca.
+            if (destroying || tab != "Afinador") return@post
+            if (mode != tunerMode || a4 != tunerA4 ||
+                selected != TunerLogic.sanitizeString(
+                    tunerSelectedString,
+                )
+            ) {
                 return@post
             }
             val reading = out.optJSONObject("reading")
-            if (reading == null) {
-                tunerHeard = false
-                tunerInTune = false
+            if (!out.optBoolean("ok") ||
+                !out.optBoolean("detected") || reading == null
+            ) {
+                clearTunerReading()
                 updateTunerViews()
                 return@post
             }
+            val target = reading.optJSONObject("target")
             tunerHeard = true
-            tunerNote = reading.optString("note", "E")
             tunerFreq = reading.optDouble("freq_hz", 0.0)
             tunerCents = reading.optDouble("display_cents", 0.0)
             tunerInTune = reading.optBoolean("in_tune")
+            tunerAutoString = target?.optInt("string_index", -1) ?: -1
+            tunerTargetLabel = target?.optString("target_label", "") ?: ""
+            tunerNote = if (target != null &&
+                tunerTargetLabel.isNotBlank()
+            ) {
+                tunerTargetLabel
+            } else {
+                reading.optString("note_label", "")
+            }
             updateTunerViews()
         }
     }
 
+    /**
+     * Barra flutuante inteligente do celular: desconectado
+     * Conectar, Afinador e Ajustes, conectado as cinco abas,
+     * item novo entrando com animação suave de 500 ms. Com
+     * cinco itens o rótulo diminui um pouco e quebra em vez
+     * de cortar, nos três idiomas.
+     */
     private fun bottomNav(): View {
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2228,7 +2655,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 background = if (active) rounded(red, 999) else null
-                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setPadding(dp(4), dp(8), dp(4), dp(8))
                 minimumHeight = dp(48)
                 contentDescription = I18n.tr(name)
                 isSelected = active
@@ -2250,10 +2677,14 @@ class MainActivity : Activity() {
                 },
             )
             item.addView(
-                text(name, 12f, fg, bold = true).apply {
+                text(
+                    name,
+                    if (items.size >= 5) 11f else 12f,
+                    fg, bold = true,
+                ).apply {
                     gravity = Gravity.CENTER
                     setPadding(0, dp(3), 0, 0)
-                    maxLines = 1
+                    maxLines = 2
                 },
             )
             nav.addView(
@@ -3102,11 +3533,7 @@ class MainActivity : Activity() {
      * e sem etapa manual de testar leitura.
      */
     private fun connectFlow() {
-        if (tab != "Pedal") {
-            tab = "Pedal"
-            animateNextRender = true
-            render()
-        }
+        if (tab != "Pedal") goTab("Pedal")
         if (!reconnecting) startReconnect(auto = false)
     }
 
@@ -4030,7 +4457,20 @@ class MainActivity : Activity() {
             source = Source.MEMORIA
         }
         bleState = "Desconectado"
-        tab = "Pedal"
+        if (tab != "Pedal") {
+            val history = NavigationLogic.push(
+                tabHistory, tab, "Pedal", connected = false,
+            )
+            tabHistory.clear()
+            tabHistory.addAll(history)
+            tab = "Pedal"
+        } else {
+            val clean = NavigationLogic.sanitizeHistory(
+                tabHistory, connected = false,
+            )
+            tabHistory.clear()
+            tabHistory.addAll(clean)
+        }
         animateNextRender = true
         render()
     }
@@ -7364,11 +7804,13 @@ class MainActivity : Activity() {
                 grantResults[0] == PackageManager.PERMISSION_GRANTED
             ) {
                 tunerError = ""
-                render()
-                startTunerMic()
+                if (tab == "Afinador") {
+                    render()
+                    startTunerMic()
+                }
             } else {
                 tunerError = "sem-permissao"
-                render()
+                if (tab == "Afinador") render()
             }
         }
     }

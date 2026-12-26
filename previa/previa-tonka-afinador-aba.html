@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tonka, afinador em aba própria</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,sans-serif;background:#181216;color:#fff5f5}
+.wrap{max-width:1180px;margin:auto;padding:28px 18px 44px}h1{margin:0 0 6px;font-size:30px}.sub{color:#d8c8cc;margin:0 0 20px}
+.controls{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:22px}.group{display:flex;gap:6px;align-items:center;background:#251a20;border:1px solid #46313a;border-radius:999px;padding:5px}
+.group span{font-size:12px;color:#cbb8be;padding:0 6px}button{font:inherit;border:0;cursor:pointer} .ctl{border-radius:999px;padding:8px 12px;background:transparent;color:#eadde0}.ctl.on{background:#e63946;color:white;font-weight:700}
+.stage{display:flex;justify-content:center}.phone{width:390px;max-width:100%;height:780px;border-radius:38px;padding:14px;background:#090708;box-shadow:0 24px 70px #0009;transition:width .35s}
+.phone.tablet{width:820px;height:760px}.screen{height:100%;border-radius:28px;overflow:hidden;display:flex;position:relative;background:var(--bg);color:var(--text)}
+.screen{--bg:#f7f2ef;--surface:#fff;--surface2:#efe5e2;--text:#24171b;--muted:#75636a;--line:#e2d3d1;--accent:#d62839;--good:#16834b}
+.screen.dark{--bg:#171114;--surface:#241a20;--surface2:#2d2028;--text:#fff5f5;--muted:#c9b3ba;--line:#46313a;--accent:#ff4d5e;--good:#42d17c}
+.screen.oled{--bg:#000;--surface:#000;--surface2:#050505;--text:#fff;--muted:#c8c8c8;--line:#555;--accent:#ff4d5e;--good:#42d17c}
+.rail{display:none;width:104px;flex:0 0 104px;border-right:1px solid var(--line);padding:22px 12px;flex-direction:column;gap:8px;background:var(--surface)}
+.tablet .rail{display:flex}.main{flex:1;min-width:0;display:flex;flex-direction:column;padding:24px 22px 18px;overflow:auto}
+.top{display:flex;justify-content:space-between;align-items:center}.brand{font-size:24px;font-weight:850}.dot{width:10px;height:10px;border-radius:50%;background:var(--good);display:inline-block;margin-right:7px}.state{color:var(--muted);font-size:13px}
+h2{font-size:34px;margin:28px 0 4px}.hint{color:var(--muted);margin:0 0 18px;line-height:1.45}
+.mic{display:flex;gap:10px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:13px 15px}.mic b{display:block}.mic small{color:var(--muted);line-height:1.35}
+.tuneCard{margin-top:16px;background:var(--surface);border:1px solid var(--line);border-radius:26px;padding:22px;text-align:center}
+.focada .tuneCard{background:transparent;border-color:transparent;padding-top:8px}.note{font-size:88px;line-height:1;font-weight:900;letter-spacing:-4px}.freq{color:var(--muted);margin-top:6px}.cents{font-size:22px;font-weight:800;margin-top:8px;color:var(--accent)}.cents.good{color:var(--good)}
+.meter{height:92px;position:relative;margin:8px auto 0;max-width:330px}.arc{position:absolute;inset:8px 12px auto;height:150px;border:12px solid var(--surface2);border-bottom:0;border-radius:180px 180px 0 0}
+.needle{position:absolute;left:50%;bottom:8px;width:4px;height:72px;background:var(--accent);border-radius:4px;transform-origin:50% 100%;transform:rotate(-18deg);transition:transform .5s}.hub{position:absolute;left:calc(50% - 9px);bottom:0;width:18px;height:18px;border-radius:50%;background:var(--text)}
+.track{display:none;height:8px;background:var(--surface2);border-radius:99px;position:relative;margin:34px 4px 18px}.track i{position:absolute;left:50%;top:-7px;width:4px;height:22px;background:var(--muted)}.track b{position:absolute;left:36%;top:-8px;width:24px;height:24px;border-radius:50%;background:var(--accent);transition:left .5s}
+.focada .meter{display:none}.focada .track{display:block}.scale{display:flex;justify-content:space-between;color:var(--muted);font-size:12px}
+.strings{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:16px}.string{min-height:58px;border-radius:17px;background:var(--surface);border:1px solid var(--line);color:var(--text);font-weight:800}.string small{display:block;color:var(--muted);font-weight:600;margin-top:3px}.string.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent)}
+.label{font-size:13px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin:22px 0 9px}
+.tunings{display:flex;gap:8px;overflow:auto;padding-bottom:4px}.tuning{white-space:nowrap;border-radius:999px;padding:11px 14px;background:var(--surface);border:1px solid var(--line);color:var(--text)}.tuning.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:800}
+.a4{display:flex;justify-content:space-between;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:12px 14px}.step{display:flex;align-items:center;gap:12px}.step button{width:42px;height:42px;border-radius:50%;background:var(--surface2);color:var(--text);font-size:22px}
+.privacy{color:var(--muted);font-size:13px;line-height:1.45;margin:16px 2px 90px}
+.bottom{position:absolute;left:16px;right:16px;bottom:14px;display:flex;justify-content:space-around;background:color-mix(in srgb,var(--surface) 92%,transparent);border:1px solid var(--line);border-radius:26px;padding:9px 6px;box-shadow:0 14px 35px #0003;backdrop-filter:blur(14px)}
+.tablet .bottom{display:none}.tab,.railTab{background:transparent;color:var(--muted);border-radius:17px;padding:8px 9px;font-size:12px;min-width:58px}.tab b,.railTab b{display:block;font-size:19px;margin-bottom:2px}.tab.on,.railTab.on{color:var(--accent);background:var(--surface2);font-weight:800}.railTab{width:100%;padding:13px 6px}
+.permission{display:none;margin-top:16px;border:1px solid var(--accent);border-radius:20px;padding:18px;background:var(--surface)}.permission.show{display:block}.permission button{background:var(--accent);color:white;border-radius:999px;padding:11px 16px;font-weight:800}
+@media(max-width:560px){.phone{height:760px;padding:8px;border-radius:30px}.screen{border-radius:24px}.main{padding:20px 16px 14px}.note{font-size:76px}.tab{min-width:52px;padding-inline:5px}}
+</style></head><body><div class="wrap">
+<h1>Tonka, afinador em aba própria</h1><p class="sub">Prévia interativa. Toque nas afinações e cordas, alterne interface, tema, idioma, aparelho e conexão.</p>
+<div class="controls" id="controls"></div>
+<div class="stage"><div class="phone" id="phone"><div class="screen" id="screen">
+<nav class="rail" id="rail"></nav>
+<main class="main">
+<div class="top"><div class="brand">Tonka</div><div class="state" id="connState"></div></div>
+<h2 id="title"></h2><p class="hint" id="hint"></p>
+<div class="mic"><div style="font-size:25px">🎙</div><div><b id="micTitle"></b><small id="micText"></small></div></div>
+<div class="permission" id="permission"><b id="permTitle"></b><p id="permText"></p><button id="allow"></button></div>
+<section class="tuneCard" id="card">
+<div class="note" id="note">A2</div><div class="freq" id="freq">108,7 Hz</div><div class="cents" id="cents">−18 cents</div>
+<div class="meter"><div class="arc"></div><div class="needle" id="needle"></div><div class="hub"></div></div>
+<div class="track"><i></i><b id="dot"></b></div><div class="scale"><span>−50</span><span>0</span><span>+50</span></div>
+<div class="strings" id="strings"></div>
+</section>
+<div class="label" id="tuningLabel"></div><div class="tunings" id="tunings"></div>
+<div class="label">A4</div><div class="a4"><div><b id="a4Title"></b><div class="state" id="a4Text"></div></div><div class="step"><button id="minus">−</button><b id="a4v">440 Hz</b><button id="plus">+</button></div></div>
+<p class="privacy" id="privacy"></p>
+</main><nav class="bottom" id="bottom"></nav>
+</div></div></div></div>
+<script>
+const TUNINGS=[
+{id:'chromatic',names:{pt:'Cromático',en:'Chromatic',es:'Cromático'},strings:['E2','A2','D3','G3','B3','E4']},
+{id:'violao-padrao',names:{pt:'Violão padrão',en:'Acoustic standard',es:'Acústica estándar'},strings:['E2','A2','D3','G3','B3','E4']},
+{id:'guitarra-padrao',names:{pt:'Guitarra padrão',en:'Electric standard',es:'Eléctrica estándar'},strings:['E2','A2','D3','G3','B3','E4']},
+{id:'meio-tom-abaixo',names:{pt:'Meio tom abaixo',en:'Half step down',es:'Medio tono abajo'},strings:['E♭2','A♭2','D♭3','G♭3','B♭3','E♭4']},
+{id:'um-tom-abaixo',names:{pt:'Um tom abaixo',en:'Whole step down',es:'Un tono abajo'},strings:['D2','G2','C3','F3','A3','D4']},
+{id:'drop-d',names:{pt:'Drop D',en:'Drop D',es:'Drop D'},strings:['D2','A2','D3','G3','B3','E4']},
+{id:'dadgad',names:{pt:'DADGAD',en:'DADGAD',es:'DADGAD'},strings:['D2','A2','D3','G3','A3','D4']},
+{id:'open-g',names:{pt:'Open G',en:'Open G',es:'Open G'},strings:['D2','G2','D3','G3','B3','D4']}];
+const L={
+pt:{connected:'Tank-G conectado',disconnected:'Sem pedal',title:'Afinador',hint:'Toque uma corda perto do celular. Toque nela para fixar o alvo, toque de novo para voltar ao automático.',mic:'Microfone do celular',micText:'Sempre o microfone interno. Nunca Bluetooth, fone ou USB.',tuning:'Afinação',a4:'Referência',a4Text:'Padrão 440 Hz',privacy:'O microfone só liga nesta aba. Nada é gravado nem enviado. Sem som, nenhuma nota é inventada.',perm:'Permissão do microfone',permText:'O Tonka usa somente o microfone interno do celular para ouvir a corda.',allow:'Permitir microfone',tabs:{connect:'Conectar',pedal:'Pedal',presets:'Presets',library:'Biblioteca',tuner:'Afinador',settings:'Ajustes'}},
+en:{connected:'Tank-G connected',disconnected:'No pedal',title:'Tuner',hint:'Play a string near the phone. Tap it to lock the target, tap again for automatic.',mic:'Phone microphone',micText:'Always the built-in microphone. Never Bluetooth, headset or USB.',tuning:'Tuning',a4:'Reference',a4Text:'Standard 440 Hz',privacy:'The microphone only runs in this tab. Nothing is recorded or sent. With no sound, no note is invented.',perm:'Microphone permission',permText:'Tonka uses only the phone built-in microphone to hear the string.',allow:'Allow microphone',tabs:{connect:'Connect',pedal:'Pedal',presets:'Presets',library:'Library',tuner:'Tuner',settings:'Settings'}},
+es:{connected:'Tank-G conectado',disconnected:'Sin pedal',title:'Afinador',hint:'Toca una cuerda cerca del celular. Tócala para fijar el objetivo, otra vez para automático.',mic:'Micrófono del celular',micText:'Siempre el micrófono interno. Nunca Bluetooth, auriculares ni USB.',tuning:'Afinación',a4:'Referencia',a4Text:'Estándar 440 Hz',privacy:'El micrófono solo funciona en esta pestaña. Nada se graba ni se envía. Sin sonido, no se inventa ninguna nota.',perm:'Permiso del micrófono',permText:'Tonka usa solo el micrófono interno del celular para escuchar la cuerda.',allow:'Permitir micrófono',tabs:{connect:'Conectar',pedal:'Pedal',presets:'Presets',library:'Biblioteca',tuner:'Afinador',settings:'Ajustes'}}};
+let s={ui:'palco',theme:'claro',lang:'pt',device:'celular',connected:true,tuning:1,string:1,a4:440,cents:-18,perm:false};
+const icons={connect:'◉',pedal:'▦',presets:'▤',library:'▥',tuner:'♩',settings:'⚙'};
+function group(label,key,opts){return `<div class="group"><span>${label}</span>${opts.map(o=>`<button class="ctl ${s[key]===o[0]?'on':''}" data-k="${key}" data-v="${o[0]}">${o[1]}</button>`).join('')}</div>`}
+function renderControls(){controls.innerHTML=
+group('Interface','ui',[['palco','Palco limpo'],['focada','Focada']])+
+group('Tema','theme',[['claro','Claro'],['escuro','Escuro'],['oled','OLED']])+
+group('Idioma','lang',[['pt','Português'],['en','English'],['es','Español']])+
+group('Aparelho','device',[['celular','Celular'],['tablet','Tablet']])+
+group('Estado','connected',[[true,'Conectado'],[false,'Desconectado']])+
+`<div class="group"><span>Permissão</span><button class="ctl" id="permBtn">${s.perm?'Negada':'Permitida'}</button></div>`;
+document.querySelectorAll('.ctl[data-k]').forEach(b=>b.onclick=()=>{let v=b.dataset.v;s[b.dataset.k]=v==='true'?true:v==='false'?false:v;render()});
+permBtn.onclick=()=>{s.perm=!s.perm;render()}}
+function tabs(){return s.connected?['pedal','presets','library','tuner','settings']:['connect','tuner','settings']}
+function render(){
+renderControls();const t=L[s.lang],tun=TUNINGS[s.tuning];
+phone.className='phone '+(s.device==='tablet'?'tablet':'');
+screen.className='screen '+(s.theme==='escuro'?'dark':s.theme==='oled'?'oled':'')+' '+(s.ui==='focada'?'focada':'');
+connState.innerHTML=(s.connected?'<i class="dot"></i>':'')+(s.connected?t.connected:t.disconnected);
+title.textContent=t.title;hint.textContent=t.hint;micTitle.textContent=t.mic;micText.textContent=t.micText;
+tuningLabel.textContent=t.tuning;a4Title.textContent=t.a4;a4Text.textContent=t.a4Text;privacy.textContent=t.privacy;
+permTitle.textContent=t.perm;permText.textContent=t.permText;allow.textContent=t.allow;permission.className='permission '+(s.perm?'show':'');
+card.style.opacity=s.perm?.35:1;
+note.textContent=tun.strings[s.string];
+const midi={'E2':40,'A2':45,'D3':50,'G3':55,'B3':59,'E4':64};let base=110*Math.pow(2,(s.string-1)*5/12);if(s.string===5)base=329.63;if(s.string===4)base=246.94;
+let f=base*Math.pow(2,s.cents/1200)*(s.a4/440);freq.textContent=f.toFixed(1).replace('.',s.lang==='en'?'.':',')+' Hz';
+cents.textContent=(s.cents>0?'+':s.cents<0?'−':'')+Math.abs(s.cents)+' cents';cents.className='cents '+(Math.abs(s.cents)<=5?'good':'');
+needle.style.transform=`rotate(${s.cents*.9}deg)`;needle.style.background=Math.abs(s.cents)<=5?'var(--good)':'var(--accent)';
+dot.style.left=`calc(${50+s.cents}% - 12px)`;dot.style.background=Math.abs(s.cents)<=5?'var(--good)':'var(--accent)';
+strings.innerHTML=tun.strings.map((x,i)=>`<button class="string ${i===s.string?'on':''}" data-i="${i}">${x.replace(/[0-9]/g,'')}<small>${x}</small></button>`).join('');
+document.querySelectorAll('.string').forEach(b=>b.onclick=()=>{s.string=+b.dataset.i;s.cents=[-18,7,-3,14,-24,2][s.string];render()});
+tunings.innerHTML=TUNINGS.map((x,i)=>`<button class="tuning ${i===s.tuning?'on':''}" data-i="${i}">${x.names[s.lang]}</button>`).join('');
+document.querySelectorAll('.tuning').forEach(b=>b.onclick=()=>{s.tuning=+b.dataset.i;render()});
+a4v.textContent=s.a4+' Hz';
+const nav=tabs().map(k=>`<button class="tab ${k==='tuner'?'on':''}"><b>${icons[k]}</b>${t.tabs[k]}</button>`).join('');
+bottom.innerHTML=nav;rail.innerHTML='<div class="brand" style="text-align:center;margin-bottom:18px">T</div>'+tabs().map(k=>`<button class="railTab ${k==='tuner'?'on':''}"><b>${icons[k]}</b>${t.tabs[k]}</button>`).join('');
+}
+minus.onclick=()=>{s.a4=Math.max(400,s.a4-1);render()};plus.onclick=()=>{s.a4=Math.min(480,s.a4+1);render()};
+allow.onclick=()=>{s.perm=false;render()};
+setInterval(()=>{if(!s.perm&&s.cents!==0){s.cents+=s.cents<0?1:-1;render()}},900);
+render();
+</script></body></html>
