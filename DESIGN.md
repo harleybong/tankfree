@@ -93,7 +93,7 @@ vermelha quando falta permissão e o medidor apagado atrás,
 nota grande, frequência, cents em vermelho ou verde, medidor,
 escala -50, 0 e +50, seis cordas alvo com nome grande e nome
 completo embaixo, afinações em chips roláveis na ordem
-cromático, violão padrão, guitarra padrão, meio tom abaixo,
+cromático, Padrão, meio tom abaixo,
 um tom abaixo, Drop D, DADGAD e Open G, referência A4 com
 menos e mais de 48dp e privacidade no fim. Palco limpo:
 cartão em volta do medidor e semicírculo com agulha. Focada:

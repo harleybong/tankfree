@@ -54,9 +54,9 @@ pub struct Tuning {
 /// Afinações específicas do afinador. O modo cromático não
 /// está aqui: ele é a ausência de afinação, nota mais próxima
 /// sem corda alvo.
-pub const TUNINGS: [Tuning; 7] = [
+pub const TUNINGS: [Tuning; 6] = [
     Tuning {
-        id: "violao-padrao",
+        id: "padrao",
         strings_midi: [40, 45, 50, 55, 59, 64],
         strings_label: ["E2", "A2", "D3", "G3", "B3", "E4"],
     },
@@ -85,17 +85,18 @@ pub const TUNINGS: [Tuning; 7] = [
         strings_midi: [38, 43, 50, 55, 59, 62],
         strings_label: ["D2", "G2", "D3", "G3", "B3", "D4"],
     },
-    Tuning {
-        id: "guitarra-padrao",
-        strings_midi: [40, 45, 50, 55, 59, 64],
-        strings_label: ["E2", "A2", "D3", "G3", "B3", "E4"],
-    },
 ];
 
 /// Afinação pelo identificador estável usado na fronteira
-/// JSON, por exemplo "violao-padrao" e "drop-d". O modo
-/// cromático não tem afinação e devolve None aqui.
+/// JSON, por exemplo "padrao" e "drop-d". Identificadores
+/// antigos de violão padrão e guitarra padrão migram para o
+/// Padrão único. O modo cromático não tem afinação e devolve
+/// None aqui.
 pub fn tuning_by_id(id: &str) -> Option<&'static Tuning> {
+    let id = match id {
+        "violao-padrao" | "guitarra-padrao" => "padrao",
+        other => other,
+    };
     TUNINGS.iter().find(|tuning| tuning.id == id)
 }
 
@@ -422,9 +423,9 @@ mod tests {
     }
     #[test]
     fn cada_afinacao_tem_as_cordas_certas() {
-        let expected: [(&str, [i32; 6], [&str; 6]); 7] = [
+        let expected: [(&str, [i32; 6], [&str; 6]); 6] = [
             (
-                "violao-padrao",
+                "padrao",
                 [40, 45, 50, 55, 59, 64],
                 ["E2", "A2", "D3", "G3", "B3", "E4"],
             ),
@@ -452,11 +453,6 @@ mod tests {
                 "open-g",
                 [38, 43, 50, 55, 59, 62],
                 ["D2", "G2", "D3", "G3", "B3", "D4"],
-            ),
-            (
-                "guitarra-padrao",
-                [40, 45, 50, 55, 59, 64],
-                ["E2", "A2", "D3", "G3", "B3", "E4"],
             ),
         ];
         assert_eq!(TUNINGS.len(), expected.len());
@@ -562,6 +558,10 @@ mod tests {
             );
         }
         assert_eq!(tuning_by_id("drop-d").map(|t| t.strings_midi[0]), Some(38));
+        // Seleção antiga migra para o Padrão único.
+        for legacy in ["violao-padrao", "guitarra-padrao"] {
+            assert_eq!(tuning_by_id(legacy).map(|t| t.id), Some("padrao"));
+        }
         assert!(tuning_by_id("cromatico").is_none());
         assert!(tuning_by_id("inexistente").is_none());
         assert_eq!(effective_a4(442.0), 442.0);

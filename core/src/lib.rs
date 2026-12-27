@@ -1307,7 +1307,7 @@ mod tests {
             "samples": tone_samples(110.0),
             "sample_rate": 44_100,
             "a4": 440.0,
-            "tuning_mode": "violao-padrao",
+            "tuning_mode": "padrao",
             "selected_string": 1,
         }));
         assert_eq!(out["reading"]["target"]["target_label"], "A2");

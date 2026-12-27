@@ -17,11 +17,11 @@ fun main() {
         println("ok $name")
     }
 
-    // Ordem e identidade das oito opções da prévia.
+    // Ordem e identidade das sete opções, Padrão único.
     check(
         "ordem das afinações",
         TunerLogic.tunings.map { it.id } == listOf(
-            "cromatico", "violao-padrao", "guitarra-padrao",
+            "cromatico", "padrao",
             "meio-tom-abaixo", "um-tom-abaixo", "drop-d",
             "dadgad", "open-g",
         ),
@@ -29,7 +29,7 @@ fun main() {
     check(
         "nomes das afinações",
         TunerLogic.tunings.map { it.namePt } == listOf(
-            "Cromático", "Violão padrão", "Guitarra padrão",
+            "Cromático", "Padrão",
             "Meio tom abaixo", "Um tom abaixo", "Drop D",
             "DADGAD", "Open G",
         ),
@@ -39,9 +39,7 @@ fun main() {
     val expected = mapOf(
         "cromatico" to (listOf(40, 45, 50, 55, 59, 64) to
             listOf("E2", "A2", "D3", "G3", "B3", "E4")),
-        "violao-padrao" to (listOf(40, 45, 50, 55, 59, 64) to
-            listOf("E2", "A2", "D3", "G3", "B3", "E4")),
-        "guitarra-padrao" to (listOf(40, 45, 50, 55, 59, 64) to
+        "padrao" to (listOf(40, 45, 50, 55, 59, 64) to
             listOf("E2", "A2", "D3", "G3", "B3", "E4")),
         "meio-tom-abaixo" to (listOf(39, 44, 49, 54, 58, 63) to
             listOf("E♭2", "A♭2", "D♭3", "G♭3", "B♭3", "E♭4")),
@@ -65,8 +63,16 @@ fun main() {
     }
 
     // Identificador guardado desconhecido cai no padrão.
-    check("padrão violão", TunerLogic.sanitizeId(null) == "violao-padrao")
-    check("desconhecido vira padrão", TunerLogic.sanitizeId("x") == "violao-padrao")
+    check("padrão", TunerLogic.sanitizeId(null) == "padrao")
+    check("desconhecido vira padrão", TunerLogic.sanitizeId("x") == "padrao")
+    check(
+        "violão antigo migra",
+        TunerLogic.sanitizeId("violao-padrao") == "padrao",
+    )
+    check(
+        "guitarra antiga migra",
+        TunerLogic.sanitizeId("guitarra-padrao") == "padrao",
+    )
     check("drop-d fica", TunerLogic.sanitizeId("drop-d") == "drop-d")
     check("cromático fica", TunerLogic.sanitizeId("cromatico") == "cromatico")
 
@@ -96,7 +102,7 @@ fun main() {
     )
     check(
         "cromático com corda fixa",
-        TunerLogic.coreMode("cromatico", 0) == "violao-padrao",
+        TunerLogic.coreMode("cromatico", 0) == "padrao",
     )
     check(
         "afinação passa igual",

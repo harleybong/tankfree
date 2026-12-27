@@ -102,7 +102,7 @@ reparo e restauração de fábrica ficam fora sempre.
 O afinador tem aba própria nas duas interfaces, com ou sem
 pedal conectado: nota, frequência, cents, medidor e cordas
 alvo, com o mesmo algoritmo do Toma. As opções são cromático,
-violão padrão, guitarra padrão, meio tom abaixo, um tom
+Padrão, meio tom abaixo, um tom
 abaixo, Drop D, DADGAD e Open G, com a escolha guardada neste
 aparelho. A referência A4 ajusta de 400 a 480 Hz e também fica
 guardada. A corda alvo é automática, e tocar numa corda fixa

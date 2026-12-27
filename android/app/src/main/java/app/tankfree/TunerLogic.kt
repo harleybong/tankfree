@@ -4,10 +4,11 @@ package app.tankfree
  * Afinações e regras puras do afinador, sem dependência de
  * Android para testar fora do aparelho.
  *
- * A ordem e os nomes são os da prévia aprovada do afinador em
- * aba própria: cromático primeiro, depois violão padrão,
- * guitarra padrão, meio tom abaixo, um tom abaixo, Drop D,
- * DADGAD e Open G. As cordas vão da grave para a aguda, em
+ * A ordem é a da prévia aprovada do afinador em aba própria,
+ * com violão padrão e guitarra padrão juntos num Padrão só,
+ * porque as cordas eram as mesmas: cromático primeiro, depois
+ * Padrão, meio tom abaixo, um tom abaixo, Drop D, DADGAD e
+ * Open G. As cordas vão da grave para a aguda, em
  * notas MIDI e com o nome escrito do jeito da afinação, bemol
  * na afinação meio tom abaixo. Os mesmos valores vivem no
  * núcleo Rust, que faz a detecção; aqui eles servem para a
@@ -23,7 +24,7 @@ object TunerLogic {
     )
 
     const val CHROMATIC_ID = "cromatico"
-    const val DEFAULT_ID = "violao-padrao"
+    const val DEFAULT_ID = "padrao"
     const val A4_DEFAULT = 440
     const val A4_MIN = 400
     const val A4_MAX = 480
@@ -33,8 +34,7 @@ object TunerLogic {
 
     val tunings: List<Tuning> = listOf(
         Tuning(CHROMATIC_ID, "Cromático", standardMidi, standardLabel),
-        Tuning("violao-padrao", "Violão padrão", standardMidi, standardLabel),
-        Tuning("guitarra-padrao", "Guitarra padrão", standardMidi, standardLabel),
+        Tuning(DEFAULT_ID, "Padrão", standardMidi, standardLabel),
         Tuning(
             "meio-tom-abaixo", "Meio tom abaixo",
             listOf(39, 44, 49, 54, 58, 63),
@@ -62,12 +62,19 @@ object TunerLogic {
         ),
     )
 
-    /** Afinação pelo identificador guardado, com padrão seguro. */
-    fun tuning(id: String?): Tuning =
-        tunings.firstOrNull { it.id == id }
+    /**
+     * Afinação pelo identificador guardado, com padrão seguro.
+     * Seleção antiga de violão padrão ou guitarra padrão migra
+     * para o Padrão único, que tem as mesmas cordas.
+     */
+    fun tuning(id: String?): Tuning = when (id) {
+        "violao-padrao", "guitarra-padrao" ->
+            tunings.first { it.id == DEFAULT_ID }
+        else -> tunings.firstOrNull { it.id == id }
             ?: tunings.first { it.id == DEFAULT_ID }
+    }
 
-    /** Identificador guardado saneado: desconhecido vira o padrão. */
+    /** Identificador guardado saneado e migrado. */
     fun sanitizeId(id: String?): String = tuning(id).id
 
     /**
@@ -99,8 +106,8 @@ object TunerLogic {
     /**
      * Modo enviado ao núcleo Rust. No cromático sem corda fixa
      * a nota é a mais próxima, sem alvo. Com corda fixa, o alvo
-     * é a corda padrão tocada, então o pedido vai como violão
-     * padrão com a corda escolhida e o desvio sai contra ela.
+     * é a corda padrão tocada, então o pedido vai como Padrão
+     * com a corda escolhida e o desvio sai contra ela.
      */
     fun coreMode(id: String, selectedString: Int): String =
         if (id == CHROMATIC_ID && sanitizeString(selectedString) >= 0) {
