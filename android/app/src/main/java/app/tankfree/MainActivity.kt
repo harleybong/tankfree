@@ -97,6 +97,28 @@ class MainActivity : Activity() {
     // Duas interfaces aprovadas. Padrão inicial: Palco limpo,
     // abrindo clara. Quem já usava o app mantém o modo escuro
     // ou OLED que tinha escolhido antes da renomeação.
+    // Preferências abertas uma vez e reusadas: antes cada uso
+    // chamava getSharedPreferences de novo, dezenas de vezes
+    // por redesenho da Biblioteca e dos Ajustes.
+    private val prefs by lazy {
+        getSharedPreferences("tankfree", MODE_PRIVATE)
+    }
+
+    // Expressões do diagnóstico e de nome de arquivo compiladas
+    // uma vez, não a cada linha nem a cada exportação.
+    private val diagSpaceRegex = Regex("\\s+")
+    private val diagShortUuidRegex =
+        Regex("0000([0-9a-fA-F]{4})-0000-1000-8000-00805f9b34fb")
+    private val diagUuidRegex =
+        Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+    private val diagHexRegex = Regex("\\b[0-9a-fA-F]{32,}\\b")
+    private val diagPresetReplyRegex =
+        Regex("Resposta de preset guardado ([0-9]+) de 36: .*")
+    private val diagReplyRegex =
+        Regex("Resposta de (.+): ([0-9]+) bytes em ([0-9]+) notificações\\.")
+    private val firmwareSuffixRegex = Regex("_([0-9]+)$")
+    private val fileSlugRegex = Regex("[^a-z0-9]+")
+
     private var interfaceMode = "palco"
     private var appearance = "claro"
     private val focada: Boolean get() = interfaceMode == "focada"
@@ -122,8 +144,24 @@ class MainActivity : Activity() {
     private fun c(hex: String): Int = Color.parseColor(hex)
 
     // Cores exatas das prévias aprovadas C e F, nos três temas.
+    // A paleta fica em cache por interface e aparência: antes
+    // cada acesso remontava a paleta com parse de cor, e um
+    // redesenho acessa dezenas de vezes.
+    private var cachedPalette: Palette? = null
+    private var cachedPaletteKey = ""
+
     private val pal: Palette
-        get() = when {
+        get() {
+            val key = interfaceMode + "/" + appearance
+            val cached = cachedPalette
+            if (cached != null && cachedPaletteKey == key) return cached
+            val built = buildPalette()
+            cachedPalette = built
+            cachedPaletteKey = key
+            return built
+        }
+
+    private fun buildPalette(): Palette = when {
             focada && oled -> Palette(
                 c("#000000"), c("#000000"), c("#000000"), c("#0A0A0A"),
                 c("#2C2C2C"), c("#FFFFFF"), c("#E8E8E8"), c("#C9C9C9"),
@@ -324,6 +362,11 @@ class MainActivity : Activity() {
 
     // Envio de IR em andamento, com cancelamento entre blocos.
     @Volatile
+    private var libraryQuery = ""
+    private var cachedLibraryRaw: String? = null
+    private var cachedLibrary: JSONArray? = null
+    private var cachedBackupsRaw: String? = null
+    private var cachedBackups: JSONArray? = null
     private var irSendCancelled = false
     private var irSending = false
     private var pendingExportText: String? = null
@@ -377,7 +420,6 @@ class MainActivity : Activity() {
     private fun onCreateInternal(savedInstanceState: Bundle?) {
         CrashCapture.install(this)
         CrashCapture.breadcrumb("abertura da tela")
-        val prefs = getSharedPreferences("tankfree", MODE_PRIVATE)
         // Interface e aparência: padrão inicial Palco limpo
         // clara. Quem tinha modo escuro ou OLED guardado da
         // versão anterior mantém a escolha, sem susto.
@@ -506,6 +548,7 @@ class MainActivity : Activity() {
             if (!destroying) showSavedCrashIfAny()
         }, 350)
         handleShortcutIntent(intent)
+        handlePresetLink(intent)
         // Checagem de atualização fora do caminho de abertura:
         // a tela desenha e a reconexão começa primeiro, a rede
         // da atualização espera alguns segundos.
@@ -527,9 +570,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        restorePendingInstall(
-            getSharedPreferences("tankfree", MODE_PRIVATE)
-        )
+        restorePendingInstall(prefs)
         val file = pendingInstallFile
         val version = pendingInstallVersion
         if (awaitingInstallPermission && file != null && version != null &&
@@ -607,7 +648,6 @@ class MainActivity : Activity() {
     }
 
     private fun savePendingInstall() {
-        val prefs = getSharedPreferences("tankfree", MODE_PRIVATE)
         val file = pendingInstallFile
         val version = pendingInstallVersion
         if (file == null || version == null) {
@@ -639,7 +679,10 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        if (intent != null) handleShortcutIntent(intent)
+        if (intent != null) {
+            handleShortcutIntent(intent)
+            handlePresetLink(intent)
+        }
     }
 
     /** Atalho por função: pedal, guitarra ou presets. */
@@ -830,7 +873,6 @@ class MainActivity : Activity() {
      * inventado para a tela inicial.
      */
     private fun loadLastRead(): Boolean {
-        val prefs = getSharedPreferences("tankfree", MODE_PRIVATE)
         val raw = prefs.safeString("ultimo_preset_lido", null) ?: return false
         return try {
             val item = JSONObject(raw)
@@ -852,7 +894,7 @@ class MainActivity : Activity() {
             .put("slot", slotIndex)
             .put("bytes", bytesJson(presetBytes))
             .put("quando", lastReadAt)
-        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+        prefs.edit()
             .putString("ultimo_preset_lido", item.toString()).apply()
     }
 
@@ -873,7 +915,7 @@ class MainActivity : Activity() {
         }
         lastPedalName = display
         lastPedalAddress = address
-        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+        prefs.edit()
             .putString("ultimo_pedal_nome", display)
             .putString("ultimo_pedal_endereco", address)
             .apply()
@@ -1969,7 +2011,7 @@ class MainActivity : Activity() {
     }
 
     private fun saveTunerPrefs() {
-        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+        prefs.edit()
             .putString("afinador_modo", tunerMode)
             .putLong("afinador_a4", tunerA4.toLong())
             .apply()
@@ -2917,7 +2959,7 @@ class MainActivity : Activity() {
     )
 
     private fun loadLocalNames() {
-        val raw = getSharedPreferences("tankfree", MODE_PRIVATE)
+        val raw = prefs
             .safeString("nomes_locais", null) ?: return
         try {
             val obj = JSONObject(raw)
@@ -2936,7 +2978,7 @@ class MainActivity : Activity() {
     private fun saveLocalNames() {
         val obj = JSONObject()
         localNames.forEach { (slot, nome) -> obj.put(slot.toString(), nome) }
-        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+        prefs.edit()
             .putString("nomes_locais", obj.toString()).apply()
     }
 
@@ -4282,11 +4324,11 @@ class MainActivity : Activity() {
     private fun setParamsOpen(open: Boolean) {
         if (focada) {
             paramsOpenFocada = open
-            getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+            prefs.edit()
                 .putBoolean("parametros_focada", open).apply()
         } else {
             paramsOpenPalco = open
-            getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+            prefs.edit()
                 .putBoolean("parametros_palco", open).apply()
         }
     }
@@ -4556,7 +4598,7 @@ class MainActivity : Activity() {
                         toggleBlock(item)
                     } else {
                         focusBlock = index
-                        getSharedPreferences("tankfree", MODE_PRIVATE)
+                        prefs
                             .edit().putLong("bloco_foco", index.toLong())
                             .apply()
                         render()
@@ -5236,7 +5278,7 @@ class MainActivity : Activity() {
     }
 
     private fun backupItems(): JSONArray {
-        val raw = getSharedPreferences("tankfree", MODE_PRIVATE)
+        val raw = prefs
             .safeString("backups36", "[]") ?: "[]"
         return try {
             JSONArray(raw).sanitizedObjects(
@@ -5246,6 +5288,17 @@ class MainActivity : Activity() {
         } catch (_: Exception) {
             JSONArray()
         }
+    }
+
+    /** Backups para desenhar: sem reanalisar a cada redesenho. */
+    private fun backupItemsCached(): JSONArray {
+        val raw = prefs.safeString("backups36", "[]") ?: "[]"
+        val cached = cachedBackups
+        if (cached != null && cachedBackupsRaw == raw) return cached
+        val parsed = backupItems()
+        cachedBackupsRaw = raw
+        cachedBackups = parsed
+        return parsed
     }
 
     /**
@@ -5281,10 +5334,12 @@ class MainActivity : Activity() {
         for (i in 0 until minOf(items.length(), 19)) {
             kept.put(items.getJSONObject(i))
         }
-        val saved = getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+        val saved = prefs.edit()
             .putString("backups36", kept.toString())
             .commit()
         if (!saved) return false
+        cachedBackupsRaw = null
+        cachedBackups = null
         try {
             val dir = File(filesDir, "backups").apply { mkdirs() }
             File(dir, "backup-$now.hex").writeText(bankHex)
@@ -5846,7 +5901,7 @@ class MainActivity : Activity() {
     }
 
     private fun libraryItems(): JSONArray {
-        val raw = getSharedPreferences("tankfree", MODE_PRIVATE)
+        val raw = prefs
             .safeString("biblioteca", "[]") ?: "[]"
         return try {
             JSONArray(raw).sanitizedObjects(
@@ -5859,15 +5914,445 @@ class MainActivity : Activity() {
     }
 
     private fun saveLibrary(items: JSONArray) {
-        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+        prefs.edit()
             .putString("biblioteca", items.toString()).apply()
+        cachedLibrary = items
+        cachedLibraryRaw = items.toString()
+    }
+
+    /**
+     * Biblioteca para desenhar, sem reanalisar o JSON inteiro a
+     * cada redesenho. Quem altera usa libraryItems e saveLibrary,
+     * que atualiza o cache. O retorno daqui é só leitura.
+     */
+    private fun libraryItemsCached(): JSONArray {
+        val raw = prefs.safeString("biblioteca", "[]") ?: "[]"
+        val cached = cachedLibrary
+        if (cached != null && cachedLibraryRaw == raw) return cached
+        val parsed = libraryItems()
+        cachedLibraryRaw = raw
+        cachedLibrary = parsed
+        return parsed
+    }
+
+    // Recursos da Biblioteca que não tocam o pedal: etiquetas e
+    // notas com busca, comparar A e B, histórico de versões ao
+    // guardar com o mesmo nome, compartilhar por link e setlists
+    // de slots. Gravar no pedal segue só pelos caminhos provados.
+
+    private fun editTagsNotes(index: Int) {
+        val items = libraryItems()
+        if (index !in 0 until items.length()) return
+        val item = items.getJSONObject(index)
+        val tags = EditText(this).apply {
+            setText(item.optString("etiquetas", ""))
+            hint = I18n.tr("Etiquetas separadas por vírgula")
+            setTextColor(paper)
+            setHintTextColor(muted)
+        }
+        val notes = EditText(this).apply {
+            setText(item.optString("notas", ""))
+            hint = I18n.tr("Notas deste preset")
+            setTextColor(paper)
+            setHintTextColor(muted)
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(tags)
+            addView(notes)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(I18n.tr("Etiquetas e notas"))
+            .setView(box)
+            .setPositiveButton(I18n.tr("Guardar")) { _, _ ->
+                item.put(
+                    "etiquetas",
+                    tags.text.toString().trim().take(200),
+                )
+                item.put(
+                    "notas",
+                    notes.text.toString().trim().take(500),
+                )
+                saveLibrary(items)
+                render()
+            }
+            .setNegativeButton(I18n.tr("Cancelar"), null)
+            .showSafely()
+    }
+
+    private val presetParamNames = listOf(
+        "Amp ligado", "Mod ligado", "Delay ligado",
+        "Reverb ligado", "Gate", "Tipo de amp", "Ganho",
+        "Agudo", "Médio", "Grave", "Volume", "Mod",
+        "Velocidade do Mod", "Mix do Delay", "Tempo do Delay",
+        "Decay do Reverb", "Mix do Reverb", "Cab IR",
+        "LED vermelho", "LED verde", "LED azul",
+    )
+
+    private fun comparePreset(index: Int) {
+        val items = libraryItemsCached()
+        if (items.length() < 2) {
+            safeToast("Guarde outro preset para comparar.")
+            return
+        }
+        val names = (0 until items.length())
+            .filter { it != index }
+            .map {
+                it to items.getJSONObject(it)
+                    .optString("nome", "Preset").take(80)
+            }
+        AlertDialog.Builder(this)
+            .setTitle(I18n.tr("Comparar com qual preset?"))
+            .setItems(names.map { it.second }.toTypedArray()) { _, which ->
+                val other = names[which].first
+                val a = jsonBytes(
+                    items.getJSONObject(index).getJSONArray("bytes"),
+                )
+                val b = jsonBytes(
+                    items.getJSONObject(other).getJSONArray("bytes"),
+                )
+                val diff = PresetTools.diff(a, b)
+                val message = if (diff.isEmpty()) {
+                    I18n.tr("Os dois presets são iguais byte a byte.")
+                } else {
+                    diff.joinToString("\n") { i ->
+                        val label = presetParamNames
+                            .getOrElse(i) { "Parâmetro $i" }
+                        I18n.tr(label) + ": ${a.getOrElse(i) { 0 }} " +
+                            I18n.tr("contra") +
+                            " ${b.getOrElse(i) { 0 }}"
+                    }
+                }
+                AlertDialog.Builder(this)
+                    .setTitle(
+                        I18n.tr("Diferenças entre presets"),
+                    )
+                    .setMessage(message)
+                    .setPositiveButton(I18n.tr("Entendi"), null)
+                    .showSafely()
+            }
+            .setNegativeButton(I18n.tr("Cancelar"), null)
+            .showSafely()
+    }
+
+    private fun sharePresetLink(index: Int) {
+        val items = libraryItemsCached()
+        if (index !in 0 until items.length()) return
+        val item = items.getJSONObject(index)
+        val nome = item.optString("nome", "Preset").take(80)
+        val link = PresetTools.encodeLink(
+            nome,
+            jsonBytes(item.getJSONArray("bytes")),
+        )
+        if (link == null) {
+            safeToast("Este preset não passou na conferência para compartilhar.")
+            return
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, nome)
+            putExtra(Intent.EXTRA_TEXT, link)
+        }
+        try {
+            startActivity(
+                Intent.createChooser(
+                    intent,
+                    I18n.tr("Compartilhar preset"),
+                ),
+            )
+        } catch (_: Exception) {
+            val clipboard = getSystemService(
+                Context.CLIPBOARD_SERVICE,
+            ) as ClipboardManager
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText("Tonka", link),
+            )
+            safeToast("Link do preset copiado.")
+        }
+    }
+
+    private fun presetHistory(index: Int) {
+        val items = libraryItems()
+        if (index !in 0 until items.length()) return
+        val item = items.getJSONObject(index)
+        val history = item.optJSONArray("historico") ?: JSONArray()
+        if (history.length() == 0) {
+            safeToast("Sem versões anteriores deste preset.")
+            return
+        }
+        val labels = (0 until history.length()).map { i ->
+            val at = history.getJSONObject(i).optLong("quando", 0L)
+            I18n.tr("Versão de ${whenLabel(at)}")
+        }
+        AlertDialog.Builder(this)
+            .setTitle(I18n.tr("Histórico de versões"))
+            .setItems(labels.toTypedArray()) { _, which ->
+                val old = history.getJSONObject(which)
+                val currentBytes = item.getJSONArray("bytes")
+                val kept = JSONArray()
+                kept.put(
+                    JSONObject()
+                        .put("quando", System.currentTimeMillis())
+                        .put("bytes", currentBytes),
+                )
+                for (i in 0 until history.length()) {
+                    if (i != which && kept.length() < 10) {
+                        kept.put(history.getJSONObject(i))
+                    }
+                }
+                item.put("bytes", old.getJSONArray("bytes"))
+                item.put("historico", kept)
+                saveLibrary(items)
+                safeToast("Versão anterior restaurada na biblioteca. O pedal não foi tocado.")
+                render()
+            }
+            .setNegativeButton(I18n.tr("Cancelar"), null)
+            .showSafely()
+    }
+
+    private fun setlists(): JSONArray {
+        val raw = prefs.safeString("setlists", "[]") ?: "[]"
+        return try {
+            JSONArray(raw).sanitizedObjects(
+                maxItems = 50,
+                requiredArrayField = "slots",
+            )
+        } catch (_: Exception) {
+            JSONArray()
+        }
+    }
+
+    private fun saveSetlists(items: JSONArray) {
+        prefs.edit().putString("setlists", items.toString()).apply()
+    }
+
+    private fun newSetlist() {
+        val input = EditText(this).apply {
+            hint = I18n.tr("Nome da setlist")
+            setTextColor(paper)
+            setHintTextColor(muted)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(I18n.tr("Nova setlist"))
+            .setMessage(
+                I18n.tr(
+                    "Depois do nome, escolha os presets do pedal " +
+                        "na ordem da apresentação, um por vez.",
+                ),
+            )
+            .setView(input)
+            .setPositiveButton(I18n.tr("Continuar")) { _, _ ->
+                val nome = input.text.toString().trim()
+                    .ifBlank { "Setlist" }.take(80)
+                pickSetlistSlot(nome, mutableListOf())
+            }
+            .setNegativeButton(I18n.tr("Cancelar"), null)
+            .showSafely()
+    }
+
+    private fun pickSetlistSlot(nome: String, chosen: MutableList<Int>) {
+        val labels = (0 until 36).map { slotLabel(it) } +
+            I18n.tr("Terminar setlist")
+        AlertDialog.Builder(this)
+            .setTitle(
+                I18n.tr(
+                    if (chosen.isEmpty()) {
+                        "Escolha o primeiro preset"
+                    } else {
+                        "Setlist até aqui: " + chosen.joinToString(
+                            ", ",
+                        ) { slotLabel(it) }
+                    },
+                ),
+            )
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which == 36) {
+                    if (chosen.isEmpty()) {
+                        safeToast("Setlist vazia não foi guardada.")
+                    } else {
+                        val all = setlists()
+                        val slots = JSONArray()
+                        PresetTools.sanitizeSlots(chosen)
+                            .forEach { slots.put(it) }
+                        all.put(
+                            JSONObject().put("nome", nome)
+                                .put("slots", slots),
+                        )
+                        saveSetlists(all)
+                        safeToast("Setlist guardada na biblioteca.")
+                        render()
+                    }
+                } else {
+                    chosen.add(which)
+                    pickSetlistSlot(nome, chosen)
+                }
+            }
+            .setNegativeButton(I18n.tr("Cancelar"), null)
+            .showSafely()
+    }
+
+    private fun openSetlist(index: Int) {
+        val all = setlists()
+        if (index !in 0 until all.length()) return
+        val item = all.getJSONObject(index)
+        val slotsJson = item.optJSONArray("slots") ?: JSONArray()
+        val slots = PresetTools.sanitizeSlots(
+            (0 until slotsJson.length()).map { slotsJson.optInt(it, -1) },
+        )
+        if (slots.isEmpty()) {
+            safeToast("Esta setlist está vazia.")
+            return
+        }
+        val labels = slots.map { slot ->
+            slotLabel(slot) +
+                (localNames[slot]?.let { " · $it" } ?: "")
+        }
+        AlertDialog.Builder(this)
+            .setTitle(
+                I18n.tr(item.optString("nome", "Setlist").take(80)),
+            )
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (bankPresets != null || demo) {
+                    selectSlot(slots[which], goPedal = true)
+                } else {
+                    safeToast(
+                        "Conecte no pedal para trocar de preset " +
+                            "pela setlist.",
+                    )
+                }
+            }
+            .setNegativeButton(I18n.tr("Fechar"), null)
+            .showSafely()
+    }
+
+    private fun deleteSetlist(index: Int) {
+        val all = setlists()
+        if (index !in 0 until all.length()) return
+        val kept = JSONArray()
+        for (i in 0 until all.length()) {
+            if (i != index) kept.put(all.getJSONObject(i))
+        }
+        saveSetlists(kept)
+        render()
+    }
+
+    /** Link tonka://preset aberto de fora entra na biblioteca. */
+    private fun handlePresetLink(intent: Intent?) {
+        val data = intent?.data?.toString() ?: return
+        val decoded = PresetTools.decodeLink(data) ?: return
+        val (nome, bytes) = decoded
+        val items = libraryItems()
+        items.put(
+            JSONObject().put("nome", nome)
+                .put("bytes", bytesJson(bytes)),
+        )
+        saveLibrary(items)
+        safeToast("Preset do link guardado na biblioteca.")
+        if (tab != "Biblioteca") goTab("Biblioteca") else render()
+    }
+
+    private fun setlistsSection(column: LinearLayout) {
+        column.addView(
+            text("Setlists", 18f, paper, bold = true)
+                .apply { setPadding(0, dp(20), 0, dp(4)) },
+        )
+        column.addView(
+            text(
+                "Ordem de presets do pedal para a apresentação. " +
+                    "Toque numa setlist e depois no preset para " +
+                    "trocar nele, com o pedal conectado.",
+                13f,
+                muted,
+            ).apply { setPadding(0, 0, 0, dp(8)) },
+        )
+        val all = setlists()
+        for (i in 0 until all.length()) {
+            val item = all.getJSONObject(i)
+            val slotsJson = item.optJSONArray("slots") ?: JSONArray()
+            val slots = PresetTools.sanitizeSlots(
+                (0 until slotsJson.length())
+                    .map { slotsJson.optInt(it, -1) },
+            )
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(blockBg, 16, cardLine)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+            val texts = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            texts.addView(
+                text(
+                    item.optString("nome", "Setlist").take(80),
+                    14f, paper, bold = true,
+                ),
+            )
+            texts.addView(
+                text(
+                    slots.joinToString(", ") { slotLabel(it) },
+                    12.5f, muted,
+                ),
+            )
+            row.addView(
+                texts,
+                LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+                ),
+            )
+            row.addView(smallButton("Abrir") { openSetlist(i) })
+            row.addView(smallButton("Apagar") { deleteSetlist(i) })
+            column.addView(
+                row,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) },
+            )
+        }
+        column.addView(
+            bigButton("Nova setlist", primary = false) {
+                newSetlist()
+            },
+        )
     }
 
     private fun libraryTab(column: LinearLayout) {
         column.addView(text("Biblioteca", if (wide()) 32f else 24f, paper, bold = true).apply {
             setPadding(0, dp(18), 0, dp(6))
         })
-        val items = libraryItems()
+        val items = libraryItemsCached()
+        if (items.length() > 0) {
+            val searchRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val searchInput = EditText(this).apply {
+                setText(libraryQuery)
+                hint = I18n.tr("Buscar por nome, etiqueta ou nota")
+                setTextColor(paper)
+                setHintTextColor(muted)
+                minimumHeight = dp(48)
+            }
+            searchRow.addView(
+                searchInput,
+                LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+                ),
+            )
+            searchRow.addView(smallButton("Buscar") {
+                libraryQuery = searchInput.text.toString().trim()
+                render()
+            })
+            if (libraryQuery.isNotBlank()) {
+                searchRow.addView(smallButton("Limpar") {
+                    libraryQuery = ""
+                    render()
+                })
+            }
+            column.addView(searchRow)
+        }
         if (items.length() == 0) {
             column.addView(
                 text(
@@ -5880,7 +6365,25 @@ class MainActivity : Activity() {
         val itemsGrid = GridLayout(this).apply {
             columnCount = if (wide()) 2 else 1
         }
-        for (i in 0 until items.length()) {
+        val visible = (0 until items.length()).filter { i ->
+            val item = items.getJSONObject(i)
+            PresetTools.matches(
+                libraryQuery,
+                item.optString("nome", "Preset"),
+                item.optString("etiquetas", ""),
+                item.optString("notas", ""),
+            )
+        }
+        if (items.length() > 0 && visible.isEmpty()) {
+            column.addView(
+                text(
+                    "Nenhum preset encontrado para essa busca.",
+                    13f,
+                    muted,
+                ).apply { setPadding(0, dp(8), 0, dp(12)) },
+            )
+        }
+        for (i in visible) {
             val item = items.getJSONObject(i)
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -5890,6 +6393,19 @@ class MainActivity : Activity() {
             row.addView(
                 text(item.optString("nome", "Preset").take(80), 15f, paper, bold = true),
             )
+            val tagsText = item.optString("etiquetas", "").trim()
+            val notesText = item.optString("notas", "").trim()
+            if (tagsText.isNotBlank() || notesText.isNotBlank()) {
+                row.addView(
+                    text(
+                        listOf(tagsText, notesText)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" · ").take(300),
+                        12.5f,
+                        muted,
+                    ).apply { setPadding(0, dp(4), 0, 0) },
+                )
+            }
             val actions = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(10), 0, 0)
@@ -5928,6 +6444,25 @@ class MainActivity : Activity() {
                     .setNegativeButton(I18n.tr("Cancelar"), null)
                     .showSafely()
             })
+            val moreActions = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(6), 0, 0)
+            }
+            row.addView(moreActions)
+            moreActions.addView(smallButton("Etiquetas") {
+                editTagsNotes(i)
+            })
+            moreActions.addView(smallButton("Comparar") {
+                comparePreset(i)
+            })
+            moreActions.addView(smallButton("Compartilhar") {
+                sharePresetLink(i)
+            })
+            if ((item.optJSONArray("historico")?.length() ?: 0) > 0) {
+                moreActions.addView(smallButton("Histórico") {
+                    presetHistory(i)
+                })
+            }
             val lp = GridLayout.LayoutParams().apply {
                 width = 0
                 height = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -5936,8 +6471,9 @@ class MainActivity : Activity() {
             }
             itemsGrid.addView(row, lp)
         }
-        if (items.length() > 0) column.addView(itemsGrid)
-        val backups = backupItems()
+        if (visible.isNotEmpty()) column.addView(itemsGrid)
+        setlistsSection(column)
+        val backups = backupItemsCached()
         if (backups.length() > 0) {
             column.addView(
                 text("Backups dos 36 presets", 18f, paper, bold = true)
@@ -6015,11 +6551,56 @@ class MainActivity : Activity() {
                 .setPositiveButton(I18n.tr("Guardar")) { _, _ ->
                     val nome = input.text.toString().trim().ifBlank { "Preset" }
                     val itemsNow = libraryItems()
-                    itemsNow.put(
-                        JSONObject().put("nome", nome).put("bytes", bytesJson(presetBytes)),
-                    )
-                    saveLibrary(itemsNow)
-                    Toast.makeText(this, I18n.tr("Preset guardado na biblioteca."), Toast.LENGTH_SHORT).show()
+                    var existing: JSONObject? = null
+                    for (j in 0 until itemsNow.length()) {
+                        val candidate = itemsNow.getJSONObject(j)
+                        if (candidate.optString("nome", "") == nome) {
+                            existing = candidate
+                            break
+                        }
+                    }
+                    if (existing != null) {
+                        // Mesmo nome: a versão anterior fica no
+                        // histórico, nada se perde em silêncio.
+                        val history =
+                            existing.optJSONArray("historico")
+                                ?: JSONArray()
+                        val kept = JSONArray()
+                        kept.put(
+                            JSONObject()
+                                .put(
+                                    "quando",
+                                    System.currentTimeMillis(),
+                                )
+                                .put(
+                                    "bytes",
+                                    existing.getJSONArray("bytes"),
+                                ),
+                        )
+                        for (j in 0 until history.length()) {
+                            if (kept.length() < 10) {
+                                kept.put(history.getJSONObject(j))
+                            }
+                        }
+                        existing.put("historico", kept)
+                        existing.put("bytes", bytesJson(presetBytes))
+                        saveLibrary(itemsNow)
+                        Toast.makeText(
+                            this,
+                            I18n.tr(
+                                "Preset atualizado na biblioteca. " +
+                                    "A versão anterior ficou no histórico.",
+                            ),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    } else {
+                        itemsNow.put(
+                            JSONObject().put("nome", nome)
+                                .put("bytes", bytesJson(presetBytes)),
+                        )
+                        saveLibrary(itemsNow)
+                        Toast.makeText(this, I18n.tr("Preset guardado na biblioteca."), Toast.LENGTH_SHORT).show()
+                    }
                     render()
                 }
                 .setNegativeButton(I18n.tr("Cancelar"), null)
@@ -6806,7 +7387,7 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     if (autoReconnect != value) {
                         autoReconnect = value
-                        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+                        prefs.edit()
                             .putBoolean("reconectar_automatico", value)
                             .apply()
                         render()
@@ -6877,12 +7458,12 @@ class MainActivity : Activity() {
 
     private fun markWrite() {
         lastWriteAt = System.currentTimeMillis()
-        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+        prefs.edit()
             .putLong("ultima_gravacao", lastWriteAt).apply()
     }
 
     private fun loadDiagnostic() {
-        val raw = getSharedPreferences("tankfree", MODE_PRIVATE)
+        val raw = prefs
             .safeString("diagnostico_linhas", null) ?: return
         try {
             val arr = JSONArray(raw)
@@ -6899,7 +7480,7 @@ class MainActivity : Activity() {
     private fun saveDiagnostic() {
         val arr = JSONArray()
         diagnosticLines.forEach { arr.put(it) }
-        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+        prefs.edit()
             .putString("diagnostico_linhas", arr.toString()).apply()
     }
 
@@ -6907,7 +7488,7 @@ class MainActivity : Activity() {
     private fun saveDiagnosticNow() {
         val arr = JSONArray()
         diagnosticLines.forEach { arr.put(it) }
-        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+        prefs.edit()
             .putString("diagnostico_linhas", arr.toString()).commit()
     }
 
@@ -6918,27 +7499,27 @@ class MainActivity : Activity() {
      * só de progresso.
      */
     private fun shortDiagnostic(msg: String): String? {
-        var line = msg.replace(Regex("\\s+"), " ").trim()
+        var line = msg.replace(diagSpaceRegex, " ").trim()
         if (line.isBlank()) return null
         // Pedido e envio são etapa interna, a resposta ou a
         // confirmação já conta a história.
         if (line.startsWith("Pedindo ") || line.startsWith("Enviando ")) {
             return null
         }
-        line = line.replace(Regex("0000([0-9a-fA-F]{4})-0000-1000-8000-00805f9b34fb")) {
+        line = line.replace(diagShortUuidRegex) {
             it.groupValues[1].lowercase()
         }
-        line = line.replace(Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"), "uuid")
+        line = line.replace(diagUuidRegex, "uuid")
         // Sequência longa de bytes crus vira resumo.
-        line = line.replace(Regex("\\b[0-9a-fA-F]{32,}\\b")) {
+        line = line.replace(diagHexRegex) {
             it.value.take(8) + "... (" + it.value.length / 2 + " bytes)"
         }
-        val presetReply = Regex("Resposta de preset guardado (\\d+) de 36: .*").matchEntire(line)
+        val presetReply = diagPresetReplyRegex.matchEntire(line)
         if (presetReply != null) {
             return "Presets guardados lidos: " +
                 presetReply.groupValues[1] + " de 36."
         }
-        val reply = Regex("Resposta de (.+): (\\d+) bytes em (\\d+) notificações\\.").matchEntire(line)
+        val reply = diagReplyRegex.matchEntire(line)
         if (reply != null) {
             val what = reply.groupValues[1]
                 .replaceFirstChar { it.uppercase() }
@@ -7026,7 +7607,7 @@ class MainActivity : Activity() {
 
     private fun firmwareLabel(): String {
         val name = identity.ifBlank { lastPedalName }
-        val found = Regex("_(\\d+)$").find(name.trim())
+        val found = firmwareSuffixRegex.find(name.trim())
         return found?.groupValues?.get(1) ?: "não lido ainda"
     }
 
@@ -7080,7 +7661,7 @@ class MainActivity : Activity() {
                 if (grouped.isNotEmpty()) grouped.append("\n")
                 grouped.append(I18n.tr(g)).append("\n")
             }
-            val safe = line.replace(Regex("\\b[0-9a-fA-F]{32,}\\b")) {
+            val safe = line.replace(diagHexRegex) {
                 it.value.take(8) + "... (" + it.value.length / 2 +
                     " bytes)"
             }
@@ -7316,10 +7897,7 @@ class MainActivity : Activity() {
                             diagnosticLines.clear()
                             diagnosticOpen = false
                             CrashCapture.clearRenderFailure(this)
-                            getSharedPreferences(
-                                "tankfree",
-                                MODE_PRIVATE,
-                            ).edit()
+                            prefs.edit()
                                 .remove("diagnostico_linhas")
                                 .commit()
                             Toast.makeText(
@@ -7441,7 +8019,7 @@ class MainActivity : Activity() {
                     if (interfaceMode != value) {
                         CrashCapture.breadcrumb("troca de interface")
                         interfaceMode = value
-                        getSharedPreferences("tankfree", MODE_PRIVATE)
+                        prefs
                             .edit().putString("interface", value).apply()
                         animateNextRender = true
                         render()
@@ -7517,7 +8095,7 @@ class MainActivity : Activity() {
                     if (appearance != value) {
                         CrashCapture.breadcrumb("troca de aparência")
                         appearance = value
-                        getSharedPreferences("tankfree", MODE_PRIVATE)
+                        prefs
                             .edit()
                             .putString("aparencia", value)
                             .putString(
@@ -7594,7 +8172,7 @@ class MainActivity : Activity() {
                         // redesenha no mesmo lugar.
                         CrashCapture.breadcrumb("troca de idioma")
                         languageChoice = value
-                        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+                        prefs.edit()
                             .putString("idioma", value)
                             .apply()
                         I18n.resolve(
@@ -7874,7 +8452,7 @@ class MainActivity : Activity() {
                 readingPedal = false
                 if (read.elapsedMs > 0L) {
                     lastReadMs = read.elapsedMs
-                    getSharedPreferences("tankfree", MODE_PRIVATE)
+                    prefs
                         .edit()
                         .putLong("ultima_leitura_ms", lastReadMs)
                         .apply()
@@ -8090,7 +8668,7 @@ class MainActivity : Activity() {
             type = "application/octet-stream"
             putExtra(
                 Intent.EXTRA_TITLE,
-                nome.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".atkg",
+                nome.lowercase().replace(fileSlugRegex, "-") + ".atkg",
             )
         }
         try {
@@ -8123,7 +8701,7 @@ class MainActivity : Activity() {
             type = "application/octet-stream"
             putExtra(
                 Intent.EXTRA_TITLE,
-                nome.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".tkg",
+                nome.lowercase().replace(fileSlugRegex, "-") + ".tkg",
             )
         }
         try {
@@ -8153,7 +8731,7 @@ class MainActivity : Activity() {
             type = "application/json"
             putExtra(
                 Intent.EXTRA_TITLE,
-                nome.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".tonka.json",
+                nome.lowercase().replace(fileSlugRegex, "-") + ".tonka.json",
             )
         }
         try {
@@ -8190,7 +8768,7 @@ class MainActivity : Activity() {
         for (i in 0 until minOf(items.length(), 19)) {
             kept.put(items.getJSONObject(i))
         }
-        getSharedPreferences("tankfree", MODE_PRIVATE).edit()
+        prefs.edit()
             .putString("backups36", kept.toString()).apply()
         AlertDialog.Builder(this)
             .setTitle(I18n.tr("36 presets importados"))
@@ -8361,9 +8939,7 @@ class MainActivity : Activity() {
 
     private fun checkUpdate(manual: Boolean) {
         if (manual) {
-            restorePendingInstall(
-                getSharedPreferences("tankfree", MODE_PRIVATE)
-            )
+            restorePendingInstall(prefs)
             val file = pendingInstallFile
             val version = pendingInstallVersion
             if (file != null && version != null && file.isFile) {

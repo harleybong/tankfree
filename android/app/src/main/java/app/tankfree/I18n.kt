@@ -40,6 +40,11 @@ object I18n {
             }
         }
         cache.clear()
+        synchronized(this) {
+            patternLang = null
+            patternIndex = emptyMap()
+            patternNoPrefix = emptyList()
+        }
     }
 
     fun locale(): Locale = when (lang) {
@@ -68,27 +73,71 @@ object I18n {
         val prefix: String,
     )
 
-    private val patternsEn: List<Pattern> by lazy { buildPatterns(I18nData.EN) }
-    private val patternsEs: List<Pattern> by lazy { buildPatterns(I18nData.ES) }
+    // Só o idioma ativo tem padrões compilados, indexados pelo
+    // primeiro caractere do começo literal. Trocar de idioma
+    // descarta o índice anterior em vez de guardar os dois.
+    private var patternLang: Lang? = null
+    private var patternIndex: Map<Char, List<Pattern>> = emptyMap()
+    private var patternNoPrefix: List<Pattern> = emptyList()
 
-    private fun buildPatterns(map: Map<String, String>): List<Pattern> =
-        map.entries
+    private val markerRegex = Regex("\\{([0-9]+)}")
+    private val markerSplit = Regex("\\{[0-9]+}")
+
+    /**
+     * Escape literal seguro no ICU do Android. O Regex.escape
+     * do Kotlin gera a forma com barra Q e barra E, que o ICU
+     * rejeita com PatternSyntaxException: foi a queda da 2.5.0
+     * e o texto dinâmico ficando em português depois dela,
+     * pagando a exceção a cada redesenho. Aqui cada metacaractere
+     * ganha a própria barra, forma que o ICU aceita.
+     */
+    private fun escapeLiteral(text: String): String {
+        val out = StringBuilder(text.length + 8)
+        for (ch in text) {
+            if (ch in "\\.^$|?*+()[]{}") out.append('\\')
+            out.append(ch)
+        }
+        return out.toString()
+    }
+
+    @Synchronized
+    private fun patternsForActive(): Pair<Map<Char, List<Pattern>>, List<Pattern>> {
+        if (patternLang == lang) return patternIndex to patternNoPrefix
+        val map = if (lang == Lang.EN) I18nData.EN else I18nData.ES
+        val built = map.entries
             .filter { it.key.contains("{0}") }
             .sortedByDescending { entry ->
-                entry.key.replace(Regex("\\{\\d+}"), "").length
+                entry.key.replace(markerSplit, "").length
             }
-            .map { entry ->
-                val marks = Regex("\\{(\\d+)}").findAll(entry.key)
-                    .map { it.groupValues[1].toInt() }.toList()
-                val parts = entry.key.split(Regex("\\{\\d+}"))
-                val body = parts.joinToString("(.*?)") { Regex.escape(it) }
-                Pattern(
-                    Regex("^" + body + "$", RegexOption.DOT_MATCHES_ALL),
-                    entry.value,
-                    marks,
-                    parts.firstOrNull() ?: "",
-                )
+            .mapNotNull { entry ->
+                // Um padrão que não compila é pulado sozinho, sem
+                // derrubar os outros nem a tradução inteira.
+                try {
+                    val marks = markerRegex.findAll(entry.key)
+                        .map { it.groupValues[1].toInt() }.toList()
+                    val parts = entry.key.split(markerSplit)
+                    val body = parts.joinToString("(.*?)") {
+                        escapeLiteral(it)
+                    }
+                    Pattern(
+                        Regex(
+                            "^" + body + "$",
+                            RegexOption.DOT_MATCHES_ALL,
+                        ),
+                        entry.value,
+                        marks,
+                        parts.firstOrNull() ?: "",
+                    )
+                } catch (_: Throwable) {
+                    null
+                }
             }
+        patternNoPrefix = built.filter { it.prefix.isEmpty() }
+        patternIndex = built.filter { it.prefix.isNotEmpty() }
+            .groupBy { it.prefix.first() }
+        patternLang = lang
+        return patternIndex to patternNoPrefix
+    }
 
     /**
      * Traduzir nunca lança: qualquer falha interna devolve o
@@ -115,7 +164,9 @@ object I18n {
         val patternCandidate = source.length <= 1200 &&
             source.count { it == '\n' } <= 4
         if (result == null && patternCandidate) {
-            val patterns = if (lang == Lang.EN) patternsEn else patternsEs
+            val (index, noPrefix) = patternsForActive()
+            val patterns = (index[source.first()] ?: emptyList()) +
+                noPrefix
             for (pattern in patterns) {
                 // Só tenta padrão cujo começo literal casa: sem
                 // isso cada texto varria todos os padrões.

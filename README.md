@@ -114,6 +114,16 @@ pedida só ao entrar na aba, sair da aba, voltar ou ir para o
 fundo para o microfone na hora, nada é gravado e nada é
 enviado. Sem som, nenhuma nota é inventada.
 
+Na Biblioteca, cada preset pode ter etiquetas e notas, com
+busca por nome, etiqueta ou nota sem acento. Comparar mostra
+as diferenças parâmetro a parâmetro entre dois presets.
+Guardar com o mesmo nome atualiza o preset e mantém a versão
+anterior no histórico, restaurável na biblioteca. Compartilhar
+gera um link tonka://preset que outro Tonka abre e guarda na
+biblioteca. Setlists guardam a ordem dos presets do pedal
+para a apresentação e trocam de preset com o pedal conectado.
+Nada disso escreve no pedal por conta própria.
+
 Na Biblioteca, Comunidade e arquivos abre a comunidade oficial
 no navegador, sem guardar senha, e importa IR .wav e amp
 validando formato, tamanho, taxa, duração e canais neste
@@ -168,7 +178,7 @@ APK sem Gradle, padrão usado neste ambiente:
 
 ```sh
 ANDROID_HOME=... JAVA_HOME=... ANDROID_NDK_HOME=... \
-  ./scripts/build-apk-manual.sh 2.6.1 24
+  ./scripts/build-apk-manual.sh 2.7.0 25
 ```
 
 A chave de assinatura fica fora do repositório, em `.tools/` no
