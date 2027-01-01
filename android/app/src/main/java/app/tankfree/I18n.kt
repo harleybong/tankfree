@@ -80,8 +80,33 @@ object I18n {
     private var patternIndex: Map<Char, List<Pattern>> = emptyMap()
     private var patternNoPrefix: List<Pattern> = emptyList()
 
-    private val markerRegex = Regex("\\{([0-9]+)}")
-    private val markerSplit = Regex("\\{[0-9]+}")
+    // Marcadores {0}, {1} lidos à mão, sem regex na inicialização
+    // do objeto. A forma com chave de fechamento sem escape é a
+    // mesma que o ICU do Android rejeitou na 2.5.1, e regex em
+    // inicializador estático derruba a abertura antes da tela:
+    // foi a falha da 2.7.0 no aparelho, tela de segurança.
+    private fun markerParts(key: String): Pair<List<Int>, List<String>> {
+        val marks = mutableListOf<Int>()
+        val parts = mutableListOf<String>()
+        var start = 0
+        var i = 0
+        while (i < key.length) {
+            if (key[i] == '{') {
+                var j = i + 1
+                while (j < key.length && key[j].isDigit()) j++
+                if (j > i + 1 && j < key.length && key[j] == '}') {
+                    marks.add(key.substring(i + 1, j).toInt())
+                    parts.add(key.substring(start, i))
+                    i = j + 1
+                    start = i
+                    continue
+                }
+            }
+            i++
+        }
+        parts.add(key.substring(start))
+        return marks to parts
+    }
 
     /**
      * Escape literal seguro no ICU do Android. O Regex.escape
@@ -107,15 +132,13 @@ object I18n {
         val built = map.entries
             .filter { it.key.contains("{0}") }
             .sortedByDescending { entry ->
-                entry.key.replace(markerSplit, "").length
+                markerParts(entry.key).second.sumOf { it.length }
             }
             .mapNotNull { entry ->
                 // Um padrão que não compila é pulado sozinho, sem
                 // derrubar os outros nem a tradução inteira.
                 try {
-                    val marks = markerRegex.findAll(entry.key)
-                        .map { it.groupValues[1].toInt() }.toList()
-                    val parts = entry.key.split(markerSplit)
+                    val (marks, parts) = markerParts(entry.key)
                     val body = parts.joinToString("(.*?)") {
                         escapeLiteral(it)
                     }
